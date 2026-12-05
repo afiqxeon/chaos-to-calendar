@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from "react";
-import { Sparkles, FileText, ArrowRight, AlertCircle, ChevronDown, Check, MessageSquare, Terminal, Mic, MicOff, ImagePlus, X } from "lucide-react";
+import { Sparkles, FileText, ArrowRight, AlertCircle, ChevronDown, Check, MessageSquare, Terminal, Mic, MicOff, Square, ImagePlus, X } from "lucide-react";
 import { SAMPLE_PRESETS, SamplePreset } from "../utils/samples";
 
 export type SupportedImageMimeType = "image/png" | "image/jpeg" | "image/webp";
@@ -51,10 +51,11 @@ export const NoteInputArea: React.FC<NoteInputAreaProps> = ({
     return () => {
       if (recognitionRef.current) {
         try {
-          recognitionRef.current.stop();
+          recognitionRef.current.abort();
         } catch {
-          // Ignore stop errors during unmount
+          // Ignore abort errors during unmount
         }
+        recognitionRef.current = null;
       }
     };
   }, []);
@@ -153,12 +154,24 @@ export const NoteInputArea: React.FC<NoteInputAreaProps> = ({
     }
   };
 
-  const toggleVoiceRecording = () => {
-    if (!SpeechRecognitionAPI || isLoading) return;
+  const handleToggleVoice = () => {
+    if (!SpeechRecognitionAPI || (isLoading && !isListening)) return;
 
-    if (isListening && recognitionRef.current) {
-      recognitionRef.current.stop();
+    if (isListening) {
       setIsListening(false);
+      const activeRecognition = recognitionRef.current;
+      recognitionRef.current = null;
+      if (activeRecognition) {
+        try {
+          activeRecognition.stop();
+        } catch {
+          try {
+            activeRecognition.abort();
+          } catch {
+            // Ignore cleanup errors
+          }
+        }
+      }
       return;
     }
 
@@ -178,23 +191,36 @@ export const NoteInputArea: React.FC<NoteInputAreaProps> = ({
         const cleaned = newTranscript.trim();
         if (cleaned) {
           setNotes(prev => (prev.trim() ? `${prev.trim()} ${cleaned}` : cleaned));
-          if (validationError) setValidationError(null);
+          setValidationError(null);
         }
       };
 
-      recognition.onerror = () => {
+      recognition.onerror = (event: any) => {
+        recognitionRef.current = null;
         setIsListening(false);
+        const code = event?.error;
+        if (code === "not-allowed" || code === "service-not-allowed") {
+          setValidationError("Microphone access was blocked by the browser. Please allow microphone permissions.");
+        } else if (code === "network") {
+          setValidationError("Voice recognition network error. Check your connection or type notes manually.");
+        } else if (code && code !== "aborted") {
+          setValidationError(`Voice recognition error (${code}). Please try again.`);
+        }
       };
 
       recognition.onend = () => {
+        recognitionRef.current = null;
         setIsListening(false);
       };
 
       recognitionRef.current = recognition;
+      setValidationError(null);
       recognition.start();
       setIsListening(true);
     } catch {
+      recognitionRef.current = null;
       setIsListening(false);
+      setValidationError("Failed to start voice recognition.");
     }
   };
 
@@ -390,8 +416,8 @@ export const NoteInputArea: React.FC<NoteInputAreaProps> = ({
 
           <button
             type="button"
-            onClick={toggleVoiceRecording}
-            disabled={isLoading || !isSpeechSupported}
+            onClick={handleToggleVoice}
+            disabled={!isSpeechSupported || (isLoading && !isListening)}
             title={
               !isSpeechSupported
                 ? "Voice input is not supported in this browser"
@@ -403,16 +429,18 @@ export const NoteInputArea: React.FC<NoteInputAreaProps> = ({
               !isSpeechSupported
                 ? "bg-zinc-900/60 text-zinc-500 border-zinc-800 cursor-not-allowed opacity-60"
                 : isListening
-                ? "bg-rose-500/15 text-rose-400 border-rose-500/40 cursor-pointer"
+                ? "bg-rose-500/20 text-rose-300 border-rose-500/50 animate-pulse cursor-pointer"
                 : "bg-zinc-800/70 hover:bg-zinc-800 text-zinc-300 hover:text-zinc-100 border-zinc-700/80 cursor-pointer"
             }`}
           >
             {!isSpeechSupported ? (
               <MicOff className="w-3.5 h-3.5 text-zinc-500" />
+            ) : isListening ? (
+              <Square className="w-3 h-3 text-rose-400 fill-rose-400" />
             ) : (
-              <Mic className={`w-3.5 h-3.5 ${isListening ? "text-rose-400 animate-pulse" : "text-amber-400"}`} />
+              <Mic className="w-3.5 h-3.5 text-amber-400" />
             )}
-            <span>{isListening ? "Listening..." : "Voice Memo"}</span>
+            <span>{isListening ? "Stop Listening" : "Voice Memo"}</span>
           </button>
         </div>
 

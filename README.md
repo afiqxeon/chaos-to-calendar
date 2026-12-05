@@ -8,19 +8,18 @@ Built for the **Devpost Learn: Build With AI: Basics** hackathon using a plan-fi
 
 ## ✨ Features
 
-- **Deterministic Relative Date Anchoring:** Injects the client's current ISO reference timestamp (`new Date().toISOString()`) and local timezone (`Intl.DateTimeFormat`) into the extraction pipeline so relative expressions (_"tomorrow 2 PM"_, _"due Friday 5 PM"_, _"Monday 10 AM sync"_) calculate into accurate absolute calendar timestamps.
-- **Spec-Compliant Calendar Generation (RFC 5545):** Zero external calendar libraries. Features a pure TypeScript generator (`src/utils/ics.ts`) strictly enforcing CRLF (`\r\n`) line breaks, `VCALENDAR` and `VEVENT` boundaries, special character escaping (`\,`, `\;`, `\\`, `\n`), UTC time formatting, and all-day `VALUE=DATE` syntax.
+- **Multimodal Input (Visual Capture + Voice Memo):**
+  - **Visual Capture:** Upload, drag-and-drop, or paste (`Ctrl+V` / `Cmd+V`) whiteboard photos and chat screenshots (`PNG`, `JPEG`, `WEBP` up to 4MB) with thumbnail preview for AI extraction.
+  - **Voice Brain Dump:** Pure browser Web Speech API (`SpeechRecognition` / `webkitSpeechRecognition`) microphone dictation with a pulsing `"Listening..."` indicator that appends transcripts directly to your notes.
+- **On-Device PII Scrubber (`src/utils/privacy.ts`):** Deterministically masks emails (`[EMAIL_n]`), phone numbers (`[PHONE_n]`), and sensitive API tokens/keys (`[SECRET_n]`) in the browser before sending notes to an AI endpoint, then recursively restores them on the response. Displays a local privacy badge (`🛡️ N PII masked locally before AI`).
+- **Client-Side Schedule Conflict Engine (`src/utils/conflict.ts`):** Upload or drop an existing `.ics` calendar file in browser memory (`Check Conflicts (.ics)`) to detect overlapping events and reschedule them in 1 click (**"Move to Next Free Slot"** within `08:00–18:00` work hours).
+- **Deterministic Relative Date Anchoring:** Injects the client's current ISO reference timestamp (`new Date().toISOString()`) and local IANA timezone (`Intl.DateTimeFormat`) into both the AI prompt and the offline deterministic rule engine (`extractWithRuleEngine`) so relative expressions (_"tomorrow 2 PM"_, _"due Friday 5 PM"_, _"Monday 10 AM sync"_) resolve accurately regardless of server timezone.
+- **Spec-Compliant Calendar Generation (RFC 5545):** Zero external calendar libraries. Features a pure TypeScript generator (`src/utils/ics.ts`) strictly enforcing CRLF (`\r\n`) line breaks, `VCALENDAR` and `VEVENT` boundaries, special character escaping (`\,`, `\;`, `\\`, `\n`), UTC time formatting, and exclusive all-day `DTEND;VALUE=DATE` (`+1 day` guardrail).
 - **Dual-Mode Extraction Engine (LLM + Offline Rule Parser):**
-  - **AI Mode:** Connects to Anthropic-compatible endpoints (`/v1/messages`) with strict JSON schema instructions. Features a 3-second abort signal timeout (`AbortSignal.timeout(3000)`) to prevent hanging if external gateways are unreachable.
-  - **Zero-Key Offline Mode:** If no API key is provided, the gateway is offline, or parsing fails, the system automatically falls back to an internal deterministic natural-language extraction engine. Both sources are validated through Zod before reaching the client.
-- **Intelligent Header & Noise Filtering:** Automatically detects and strips document titles, meeting headers, section separators, metadata lines, and trailing colons (e.g. *"Team Sync & Sprint Wrap-up Notes:"*, *"Agenda:"*), ensuring only true actionable tasks are extracted.
-- **Interactive Checklist & GFM Markdown Export:** Clicking a task row or checkbox toggles its completed state with immediate visual feedback (emerald checkmark, strikethrough, muted text, and active `X/Y` counter). The **"Copy Markdown"** button exports standard GitHub Flavored Markdown checklists (`- [x]` or `- [ ]`) ready for pasting into GitHub Issues, Linear, or Jira.
-- **Multi-Scenario Quick Selectors:** Built-in dropdown selector supporting 3 real-world test scenarios:
-  1. **Engineering Sync (Default):** Structured sprint notes with explicit deadlines.
-  2. **Messy Chat (WhatsApp/Slack):** Conversational chat messages without bullets or line breaks.
-  3. **Brain Dump / Voice Memo:** Continuous stream-of-consciousness tasks without dates (demonstrating task-only empty calendar state).
-- **Single & Bundled `.ICS` Exports:** Download individual `.ics` files per event or click **"Export All (.ics)"** to bundle all events into a single file that imports natively into Apple Calendar, Google Calendar, Outlook, and desktop calendar clients.
-- **Dual-Route API Resilience:** The frontend routes `/api` calls through the Vite dev server proxy to `http://127.0.0.1:3001` and includes automatic client-side failover to connect directly to the backend if proxy errors occur.
+  - **AI Mode:** Connects to Anthropic-compatible endpoints (`/v1/messages`) with strict JSON schema instructions and an 18-second abort timeout (`AbortSignal.timeout(18000)`).
+  - **Zero-Key Offline Mode:** Automatically falls back to the deterministic natural-language parser when no API key is set, with transparent **AI Mode** / **Offline Rule Mode** status badges in the UI.
+- **Interactive Checklist & GFM Markdown Export:** Toggle task completion with immediate visual feedback and copy clean GitHub Flavored Markdown checklists (`- [x]` / `- [ ]`).
+- **Single & Bundled `.ICS` Exports:** Download individual `.ics` files per event or click **"Export All (.ics)"** to bundle all events for Apple Calendar, Google Calendar, or Outlook.
 
 ---
 
@@ -69,7 +68,19 @@ cp .env.example .env
 
 ---
 
-## 🚀 Quickstart Guide
+## 🐳 Quickstart with Docker (Recommended)
+
+Run the entire production app (built frontend + Bun API on port `3001`) using Docker Compose:
+
+```bash
+docker compose up --build
+```
+
+Open **[http://localhost:3001](http://localhost:3001)** in your browser. The multi-stage `Dockerfile` (`oven/bun:1-alpine`) automatically runs `bun test` and `bun run build` during the image build.
+
+---
+
+## 🚀 Quickstart (Local Bun)
 
 ### 1. Prerequisites
 Ensure [Bun](https://bun.sh/) is installed:
@@ -111,9 +122,20 @@ tests/ics.test.ts:
 ✓ RFC 5545 Calendar Generation Verification > formats UTC and Date-only timestamps correctly
 ✓ RFC 5545 Calendar Generation Verification > generates a strictly compliant single timed event with CRLF line endings
 ✓ RFC 5545 Calendar Generation Verification > generates valid All-Day events with VALUE=DATE parameters
+✓ RFC 5545 Calendar Generation Verification > shifts All-Day DTEND to H+1 when startIso equals endIso for RFC 5545 exclusivity
 ✓ RFC 5545 Calendar Generation Verification > bundles multiple events in a single VCALENDAR document
 
-5 pass, 0 fail (27 assertions)
+tests/conflict.test.ts:
+✓ Client-Side Schedule Conflict Engine Verification > parses VEVENT blocks with UTC and VALUE=DATE timestamps
+✓ Client-Side Schedule Conflict Engine Verification > detects overlapping events accurately
+✓ Client-Side Schedule Conflict Engine Verification > finds the nearest next free slot within working hours
+
+tests/privacy.test.ts:
+✓ On-Device PII Scrubber Verification > masks emails, phone numbers, and API tokens deterministically and counts them
+✓ On-Device PII Scrubber Verification > does not misclassify ISO dates as phone numbers
+✓ On-Device PII Scrubber Verification > recursively restores PII placeholders in tasks and events
+
+12 pass, 0 fail (61 assertions)
 ```
 
 ---
@@ -137,6 +159,8 @@ chaos-to-calendar/
 │   │   └── CalendarEventsList.tsx   # Event cards & single/bulk .ics exports
 │   ├── utils/
 │   │   ├── ics.ts                   # Pure RFC 5545 .ics generator & downloader
+│   │   ├── privacy.ts               # On-device PII scrubber & recursive restorer
+│   │   ├── conflict.ts              # Client-side .ics parser & next-free-slot engine
 │   │   └── samples.ts               # Scenario presets (Sync, Chat, Brain Dump)
 │   ├── types.ts                     # Zod schemas & TypeScript definitions
 │   ├── App.tsx                      # Root state coordination & failover handler
@@ -144,8 +168,13 @@ chaos-to-calendar/
 │   └── index.css                    # Tailwind CSS directives & theme styles
 ├── tests/
 │   ├── ics.test.ts                  # RFC 5545 compliance unit tests
+│   ├── privacy.test.ts              # On-device PII scrubber unit tests
+│   ├── conflict.test.ts             # Schedule conflict engine unit tests
 │   └── api-check.ts                 # Integration check for POST /api/process
-├── server.ts                        # Native Bun HTTP server (port 3001)
+├── Dockerfile                       # Multi-stage Bun production build
+├── docker-compose.yml               # Docker Compose service definition
+├── .dockerignore                    # Docker build context ignore rules
+├── server.ts                        # Native Bun HTTP server (API + static dist/)
 ├── vite.config.ts                   # Vite config with proxy & 0.0.0.0 host binding
 ├── tailwind.config.js               # Dark Linear/Raycast theme palette
 ├── postcss.config.js                # PostCSS configuration

@@ -36,11 +36,19 @@ Source: `scope.md > Who It's For`, `scope.md > The Core Loop`.
 
 ## Features and Behavior
 
-### Note Ingestion & Validation
+### Note Ingestion, Multimodal Input & Validation
 Source: `scope.md > The Core Loop`.
-- The input textarea accepts arbitrary plain text.
-- If input has fewer than 5 words or is empty, clicking "Process Notes" triggers an inline alert/toast: *"Please paste some meeting notes or click 'Load Sample' to test."*
+- The input textarea accepts arbitrary plain text, plus drag-and-drop or clipboard paste (`onPaste`) of whiteboard/chat screenshots.
+- **Visual Capture:** Users can attach, drag-and-drop, or paste PNG, JPEG, or WEBP images (max 4MB). A compact thumbnail preview with a remove (`X`) button appears below the textarea.
+- **Voice Brain Dump:** Users can toggle the **Voice Memo** microphone button powered by the browser's Web Speech API (`SpeechRecognition` / `webkitSpeechRecognition`). While active, a pulsing red `"Listening..."` indicator appears and finalized transcripts append to the textarea. Unsupported browsers render a cleanly disabled button with a tooltip.
+- Processing is allowed when input has at least 5 words **or** a valid image is attached. If an image is submitted without an active API key and no text is provided, the server returns HTTP 400: *"Image extraction requires an active API key. Paste text or use Voice Memo for offline mode."*
 - Clicking "Load Sample" replaces current input with a multi-item note covering relative dates ("tomorrow at 2 PM", "Friday evening", "Monday 10 AM sync") and non-dated action items.
+
+### On-Device PII Scrubber & Privacy Badge
+Source: `scope.md > The Unique Kernel`.
+- Before sending `notes` to `POST /api/process`, `scrubPii` deterministically masks emails (`[EMAIL_n]`), phone numbers (`[PHONE_n]`), and sensitive tokens/API keys (`[SECRET_n]`) locally in the browser.
+- After receiving the structured response, `restorePii` recursively restores all placeholders in `tasks` and `events` before rendering or `.ics` export.
+- When `count > 0`, a cyan privacy badge appears alongside the engine mode badge (**AI Mode** or **Offline Rule Mode**): *"🛡️ N PII masked locally before AI"*.
 
 ### Action Item Extraction & Prioritization
 Source: `scope.md > The Core Loop`.
@@ -56,12 +64,13 @@ Source: `scope.md > The Unique Kernel`.
 - **Deadlines:** For explicit due dates/times (e.g. "due Friday 5 PM"), assigns a 30-minute block ending at the deadline (4:30 PM – 5:00 PM) prefixed with `[Deadline]`.
 - **Date-Only Items:** When only a date is mentioned with no time (e.g. "submit report by Friday"), creates an RFC 5545 All-Day Event (`VALUE=DATE`).
 
-### Client-Side RFC 5545 .ics Generation
+### Client-Side RFC 5545 .ics Generation & Conflict Engine
 Source: `scope.md > The Unique Kernel`.
-- Formats dates in UTC or local timezone compatible with RFC 5545 standard (`BEGIN:VCALENDAR`, `VERSION:2.0`, `PRODID:...`, `BEGIN:VEVENT`, etc.).
+- Formats dates in UTC or local timezone compatible with RFC 5545 standard (`BEGIN:VCALENDAR`, `VERSION:2.0`, `PRODID:...`, `BEGIN:VEVENT`, etc.), enforcing exclusive `DTEND;VALUE=DATE` (`+1 day` guardrail when `endDate <= startDate`) for all-day events.
 - Includes summary, description, start time (`DTSTART`), end time (`DTEND`), and unique `UID`.
 - Generates valid `.ics` blob and triggers direct browser download without server storage.
 - Supports individual event download and bundled all-events download (`chaos-events.ics`).
+- **Conflict Detection & Auto-Reschedule:** Users can click **"Check Conflicts (.ics)"** (or drop an `.ics` file) in the Calendar Events header to parse existing events 100% in browser memory. Conflicting cards display an amber warning listing overlapping event titles and a 1-click **"Move to Next Free Slot"** button that finds the nearest conflict-free slot within `08:00–18:00` work hours and updates the event state before export.
 
 ## States and Boundaries
 - **Initial / Empty State:** Clean textarea ready for text or sample click. Results section is hidden or shows a subtle prompt.

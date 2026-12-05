@@ -39,6 +39,21 @@ Build mode: fast
   Learner check: Open `http://localhost:5173`, click "Load Sample", click "Process Notes", copy markdown tasks, and download `.ics` file into your calendar.
   Commit: `Implement interactive Chaos-to-Calendar web UI with live exports`
 
+- [x] **4. Timezone & RFC 5545 Hardening + Multi-Stage Docker (Phase 1)**
+  Becomes usable: Production-ready Dockerized app (`Dockerfile`, `docker-compose.yml`) with 18s LLM timeout, `Intl.DateTimeFormat`-based timezone anchoring in `extractWithRuleEngine`, UI mode badges (**AI Mode** / **Offline Rule Mode**), exclusive all-day `DTEND;VALUE=DATE` guardrail, and `"moduleResolution": "Bundler"` in `tsconfig.json`.
+  Verify (mechanical): Run `docker build --progress=plain -t chaos-to-calendar .` (`bun test` + `bun run build`) and smoke-test `GET /api/health`, `GET /`, and `POST /api/process`.
+  Commit: `Phase 1 fixes, Docker setup for Fedora, and TypeScript bundler config`
+
+- [x] **5. Multimodal Input: Visual Capture & Voice Brain Dump (Phase 2)**
+  Becomes usable: Users can upload, drag-and-drop, or paste PNG/JPEG/WEBP images (up to 4MB) and dictate notes via browser Web Speech API (**Voice Memo**), with multimodal Anthropic `/v1/messages` support in `server.ts`.
+  Verify (mechanical): Run `bun test` (6 pass) and `bun run build` inside Docker multi-stage build.
+  Commit: `feat: add Phase 2 multimodal visual capture and voice brain dump`
+
+- [x] **6. On-Device PII Scrubber & Client-Side Schedule Conflict Engine (Phase 3)**
+  Becomes usable: Sensitive emails, phones, and tokens are masked locally via `scrubPii` before AI calls and restored via `restorePii`; users can check existing `.ics` calendars in browser memory (`parseExistingIcs`, `detectConflicts`) and resolve overlaps in 1 click (`findNextFreeSlot`).
+  Verify (mechanical): Run `bun test` across `ics.test.ts`, `conflict.test.ts`, and `privacy.test.ts` (12 pass, 0 fail, 61 assertions) and `bun run build` (`tsc && vite build`).
+  Commit: `feat: add Phase 3 on-device PII scrubber and client-side conflict engine`
+
 ## Hands-on Checkpoints
 
 - [x] Early usable behavior explored — Slice 1 RFC 5545 calendar generator test verification

@@ -6,11 +6,11 @@ status: approved
 # Chaos-to-Calendar — Technical Spec
 
 ## How This Works, In Plain Language
-Chaos-to-Calendar consists of a single-page React interface running on a local Bun development server, backed by a lightweight Bun API endpoint (`/api/process`).
+Chaos-to-Calendar consists of a single-page React interface running on a local Bun/Vite development setup or unified multi-stage Docker container (`server.ts` serving both `/api/*` and the built `dist/` SPA on port 3001).
 
-When the user enters raw notes (or loads a sample), the client sends the text along with the client's current ISO timestamp and timezone to the Bun backend. The backend constructs a targeted prompt for an Anthropic-compatible LLM endpoint requiring a strict JSON response conforming to our task and event schema. The backend validates the response using Zod to prevent malformed data from ever reaching the frontend.
+When the user enters raw notes, dictates via Web Speech Voice Memo, or attaches a whiteboard/chat image (or loads a sample), the client runs `scrubPii()` locally to mask emails, phone numbers, and API tokens before sending `{ notes, imageBase64, imageMimeType, anchorTimestamp, timezone }` to `POST /api/process`. The backend calls an Anthropic-compatible `/v1/messages` endpoint (with an 18-second timeout and multimodal `content` array when an image is attached) or falls back to a timezone-aware deterministic rule engine (`extractWithRuleEngine` using `Intl.DateTimeFormat`). Both outputs are validated against `ExtractionResponseSchema` via Zod.
 
-Once the frontend receives the validated data, it renders two coordinated panels: a prioritized task list with 1-click Markdown copying, and an event timeline showing extracted calendar dates. When the user clicks to download single or all events, a pure TypeScript utility formats the events into an RFC 5545 compliant `.ics` text file entirely in the browser and triggers an instant native file download.
+On the client, `restorePii()` restores any masked placeholders in `tasks` and `events`. The dashboard displays the engine badge (**AI Mode** or **Offline Rule Mode**), an optional privacy badge (`🛡️ N PII masked locally before AI`), a prioritized task checklist with 1-click Markdown copy, and calendar event cards. Users can optionally load an existing `.ics` calendar file in browser memory via `parseExistingIcs()` to highlight schedule overlaps (`detectConflicts()`) and resolve them in 1 click (`findNextFreeSlot()`), then export single or bundled RFC 5545 `.ics` files via `buildIcsContent()`.
 
 ## The Core Journey Through the System
 Implements `prd.md > The Core Journey`.
@@ -46,9 +46,10 @@ Implements `prd.md > The Core Journey`.
   - `bun` (available at `/home/afiqxeon/.bun/bin/bun`).
   - Environment variables: `ANTHROPIC_AUTH_TOKEN` and `ANTHROPIC_BASE_URL` (configured in shell environment).
 - **Start Command:**
-  - Backend: `bun run server.ts` (runs API on `http://localhost:3001`).
-  - Frontend: `bun run dev` (runs Vite UI on `http://localhost:5173`).
-  - Or a unified script: `bun run start`.
+  - **Docker (Recommended for Production / Fedora):** `docker compose up -d --build` (serves both UI and API at `http://localhost:3001`).
+  - **Local Dev:**
+    - Backend: `bun run server` (runs API on `http://localhost:3001`).
+    - Frontend: `bun run dev` (runs Vite UI on `http://localhost:5173`).
 - **Demo Recording Workflow:**
   1. Open browser to `http://localhost:5173`.
   2. Click "Load Sample".
@@ -65,11 +66,12 @@ Carried forward from `prd.md > Look and Feel` and `scope.md > Inspiration & Iden
 ## Components
 
 ### `NoteInputArea`
-Implements `prd.md > Note Ingestion & Validation`.
-- Controlled textarea for notes.
-- Word counter indicator.
-- "Load Sample" button injecting test text with relative dates.
-- "Process Notes" primary button with loading spinner state and client-side validation (< 5 words alert).
+Implements `prd.md > Note Ingestion, Multimodal Input & Validation`.
+- Controlled textarea with drag-and-drop and `onPaste` image capture.
+- Word counter indicator and 3-scenario sample preset dropdown.
+- **Attach Image** button + thumbnail preview with remove (`X`) for PNG/JPEG/WEBP (max 4MB).
+- **Voice Memo** button using browser Web Speech API (`SpeechRecognition` / `webkitSpeechRecognition`) with pulsing `"Listening..."` state and clean disabled fallback.
+- **Process Notes** primary button enabled when text is entered or an image is attached.
 
 ### `ActionItemsList`
 Implements `prd.md > Action Item Extraction & Prioritization`.
@@ -78,25 +80,35 @@ Implements `prd.md > Action Item Extraction & Prioritization`.
 - Empty state message if no tasks are found.
 
 ### `CalendarEventsList`
-Implements `prd.md > Calendar Event Extraction & Normalization`.
+Implements `prd.md > Calendar Event Extraction & Normalization` and `prd.md > Client-Side RFC 5545 .ics Generation & Conflict Engine`.
+- Header **"Check Conflicts (.ics)"** upload/drop control with loaded event count and clear action.
 - Renders extracted events as clean cards showing title, time window, duration badge, and optional location.
-- Individual "Download .ics" button on each card.
-- Global "Export All (.ics)" action in card header.
-- Empty state message if no dated items are detected.
+- Conflict warning banner on overlapping cards with 1-click **"Move to Next Free Slot"** button.
+- Individual "Download .ics" button on each card and global "Export All (.ics)" action in card header.
+
+### `PiiScrubberService` (`src/utils/privacy.ts`)
+Implements `prd.md > On-Device PII Scrubber & Privacy Badge`.
+- `scrubPii(text)` masks emails (`[EMAIL_n]`), phones (`[PHONE_n]`), and API secrets/tokens (`[SECRET_n]`) on-device.
+- `restorePii(data, map)` recursively restores masked tokens across `tasks` and `events`.
+
+### `ConflictEngineService` (`src/utils/conflict.ts`)
+Implements `prd.md > Client-Side RFC 5545 .ics Generation & Conflict Engine`.
+- `parseExistingIcs(icsText)` parses `VEVENT` blocks (`YYYYMMDDTHHMMSSZ` and `VALUE=DATE`) in browser memory.
+- `detectConflicts(newEvents, existingEvents)` identifies overlapping intervals per `event.id`.
+- `findNextFreeSlot(event, existingEvents)` computes the nearest conflict-free slot within `08:00–18:00` work hours.
 
 ### `IcsGeneratorService` (`src/utils/ics.ts`)
-Implements `prd.md > Client-Side RFC 5545 .ics Generation`.
-- Formats dates to RFC 5545 UTC / local strings (`YYYYMMDDTHHMMSSZ` or `VALUE=DATE:YYYYMMDD`).
-- Injects `BEGIN:VCALENDAR`, `VERSION:2.0`, `PRODID:-//Chaos-to-Calendar//EN`, `CALSCALE:GREGORIAN`, `BEGIN:VEVENT`, `UID`, `SUMMARY`, `DESCRIPTION`, `DTSTART`, `DTEND`, `END:VEVENT`, `END:VCALENDAR`.
-- Enforces proper `\r\n` line endings.
+Implements `prd.md > Client-Side RFC 5545 .ics Generation & Conflict Engine`.
+- Formats dates to RFC 5545 UTC / date-only strings (`YYYYMMDDTHHMMSSZ` or `VALUE=DATE:YYYYMMDD`) with automatic `+1 day` exclusivity guardrail for all-day events.
+- Enforces proper `\r\n` line endings and special character escaping.
 - Wraps output into a downloadable `Blob` and triggers automatic browser download link.
 
 ### `NotesProcessingApi` (`server.ts`)
-Implements `prd.md > Note Ingestion & Validation`.
-- Exposes `POST /api/process`.
-- Injects anchor date/time (`anchorTimestamp`) and user timezone into system prompt.
-- Sends request to LLM using `ANTHROPIC_BASE_URL` and `ANTHROPIC_AUTH_TOKEN`.
-- Parses and strictly validates response against Zod schema before sending JSON to client.
+Implements `prd.md > Note Ingestion, Multimodal Input & Validation`.
+- Exposes `POST /api/process` accepting `{ notes, imageBase64?, imageMimeType?, anchorTimestamp, timezone }` and `GET /api/health`.
+- Serves built `dist/` static assets in production/Docker when `dist/index.html` exists.
+- Injects `anchorTimestamp` and `timezone` into system prompt and deterministic `extractWithRuleEngine` (`Intl.DateTimeFormat`).
+- Sends multimodal `content` array (`image` + `text`) to `${ANTHROPIC_BASE_URL}/v1/messages` with `AbortSignal.timeout(18000)`, validating output with Zod `ExtractionResponseSchema`.
 
 ## Data Model
 
@@ -150,14 +162,21 @@ poc-basics-hackathon/
 │   │   └── CalendarEventsList.tsx   # Event cards & .ics downloads
 │   ├── utils/
 │   │   ├── ics.ts                   # Pure RFC 5545 generator
+│   │   ├── privacy.ts               # On-device PII scrubber & restorer
+│   │   ├── conflict.ts              # Client-side .ics parser & slot finder
 │   │   └── samples.ts               # Sample test notes
 │   ├── types.ts                     # TypeScript interfaces & Zod schemas
 │   ├── App.tsx                      # Main container & state management
 │   ├── main.tsx                     # React root mount
 │   └── index.css                    # Tailwind CSS imports & base styles
 ├── tests/
-│   └── ics.test.ts                  # Dedicated RFC 5545 unit validation tests
-├── server.ts                        # Bun micro-server calling LLM & validating schema
+│   ├── ics.test.ts                  # Dedicated RFC 5545 unit validation tests
+│   ├── privacy.test.ts              # On-device PII scrubber unit tests
+│   └── conflict.test.ts             # Client-side conflict engine unit tests
+├── Dockerfile                       # Multi-stage oven/bun:1-alpine build & runtime
+├── docker-compose.yml               # Production container orchestration
+├── .dockerignore                    # Docker build context exclusions
+├── server.ts                        # Bun micro-server (API + static dist/)
 ├── vite.config.ts                   # Vite bundler config with API proxy
 ├── tailwind.config.js               # Tailwind CSS theme configuration
 ├── postcss.config.js                # PostCSS config

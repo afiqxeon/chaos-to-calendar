@@ -1,10 +1,113 @@
+import { existsSync } from "node:fs";
+import { join, normalize } from "node:path";
 import { ActionTask, CalendarEvent, ExtractionResponseSchema } from "./src/types";
 
-const PORT = 3001;
+const PORT = Number(process.env.PORT) || 3001;
+const DIST_DIR = join(process.cwd(), "dist");
+const HAS_DIST = existsSync(join(DIST_DIR, "index.html"));
+
+/**
+ * Extract calendar date/time parts of an instant in a specific IANA timezone.
+ * Falls back to UTC if an invalid timezone string is provided.
+ */
+function getZonedDateParts(date: Date, timeZone: string): {
+  year: number;
+  month: number;
+  day: number;
+  hour: number;
+  minute: number;
+  second: number;
+  dayOfWeek: number;
+} {
+  let validTz = timeZone;
+  try {
+    Intl.DateTimeFormat(undefined, { timeZone: validTz });
+  } catch {
+    validTz = "UTC";
+  }
+
+  const formatter = new Intl.DateTimeFormat("en-US", {
+    timeZone: validTz,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: false,
+    weekday: "short"
+  });
+
+  const parts = formatter.formatToParts(date);
+  const getPart = (type: string) => parts.find(p => p.type === type)?.value || "";
+
+  const weekdayMap: Record<string, number> = {
+    Sun: 0,
+    Mon: 1,
+    Tue: 2,
+    Wed: 3,
+    Thu: 4,
+    Fri: 5,
+    Sat: 6
+  };
+
+  let hour = parseInt(getPart("hour"), 10);
+  if (hour === 24) hour = 0;
+
+  return {
+    year: parseInt(getPart("year"), 10),
+    month: parseInt(getPart("month"), 10),
+    day: parseInt(getPart("day"), 10),
+    hour,
+    minute: parseInt(getPart("minute"), 10),
+    second: parseInt(getPart("second"), 10),
+    dayOfWeek: weekdayMap[getPart("weekday")] ?? date.getUTCDay()
+  };
+}
+
+/**
+ * Convert a wall-clock date/time in a specific IANA timezone to a UTC Date.
+ */
+function zonedTimeToUtc(
+  year: number,
+  month: number,
+  day: number,
+  hour: number,
+  minute: number,
+  timeZone: string
+): Date {
+  const utcGuess = Date.UTC(year, month - 1, day, hour, minute, 0, 0);
+  const firstParts = getZonedDateParts(new Date(utcGuess), timeZone);
+  const firstAsUtc = Date.UTC(
+    firstParts.year,
+    firstParts.month - 1,
+    firstParts.day,
+    firstParts.hour,
+    firstParts.minute,
+    firstParts.second,
+    0
+  );
+  const offset1 = firstAsUtc - utcGuess;
+  const candidate = utcGuess - offset1;
+
+  // Second pass handles DST transitions accurately
+  const secondParts = getZonedDateParts(new Date(candidate), timeZone);
+  const secondAsUtc = Date.UTC(
+    secondParts.year,
+    secondParts.month - 1,
+    secondParts.day,
+    secondParts.hour,
+    secondParts.minute,
+    secondParts.second,
+    0
+  );
+  const offset2 = secondAsUtc - candidate;
+  return new Date(utcGuess - offset2);
+}
 
 /**
  * Smart natural language date & task extraction fallback
- * Resolves relative dates anchored to a specific reference date
+ * Resolves relative dates anchored to a specific reference date and timezone
  */
 function extractWithRuleEngine(
   notes: string,
@@ -26,14 +129,23 @@ function extractWithRuleEngine(
   const tasks: ActionTask[] = [];
   const events: CalendarEvent[] = [];
 
-  // Helper to get next day of week (0 = Sunday, 1 = Monday, ..., 5 = Friday, 6 = Saturday)
-  const getNextDayOfWeek = (targetDay: number, baseDate: Date): Date => {
-    const result = new Date(baseDate.getTime());
-    const currentDay = result.getDay();
-    let distance = targetDay - currentDay;
+  const anchorParts = getZonedDateParts(anchorDate, timezone);
+
+  // Helper to get calendar (year, month, day) offset by deltaDays in user's timezone
+  const addZonedDays = (deltaDays: number) => {
+    const shifted = new Date(Date.UTC(anchorParts.year, anchorParts.month - 1, anchorParts.day + deltaDays));
+    return {
+      year: shifted.getUTCFullYear(),
+      month: shifted.getUTCMonth() + 1,
+      day: shifted.getUTCDate()
+    };
+  };
+
+  // Helper to get next day of week (0 = Sunday, 1 = Monday, ..., 5 = Friday, 6 = Saturday) in user's timezone
+  const getNextDayOfWeek = (targetDay: number) => {
+    let distance = targetDay - anchorParts.dayOfWeek;
     if (distance <= 0) distance += 7;
-    result.setDate(result.getDate() + distance);
-    return result;
+    return addZonedDays(distance);
   };
 
   let idCounter = 1;
@@ -124,27 +236,29 @@ function extractWithRuleEngine(
     // Detect Calendar Events
     // 1. Tomorrow detection
     if (lower.includes("tomorrow")) {
-      const tomorrow = new Date(anchorDate.getTime());
-      tomorrow.setDate(tomorrow.getDate() + 1);
+      const tomorrowCal = addZonedDays(1);
 
       // Check for time: e.g. "2 pm", "14:00"
       let hours = 14; // Default to 2 PM if mentioned or afternoon
+      let minutes = 0;
       const timeMatch = lower.match(/(\d{1,2})(?::(\d{2}))?\s*(am|pm)?/);
       if (timeMatch) {
         let h = parseInt(timeMatch[1], 10);
+        const m = timeMatch[2] ? parseInt(timeMatch[2], 10) : 0;
         const isPm = timeMatch[3] === "pm" || lower.includes("pm");
         if (isPm && h < 12) h += 12;
         if (!isPm && timeMatch[3] === "am" && h === 12) h = 0;
         hours = h;
+        minutes = m;
       }
 
-      tomorrow.setHours(hours, 0, 0, 0);
-      const end = new Date(tomorrow.getTime() + 30 * 60 * 1000);
+      const start = zonedTimeToUtc(tomorrowCal.year, tomorrowCal.month, tomorrowCal.day, hours, minutes, timezone);
+      const end = new Date(start.getTime() + 30 * 60 * 1000);
 
       events.push({
         id: `evt-${idCounter++}`,
         title: cleanTitle.length > 40 ? `${cleanTitle.slice(0, 37)}...` : cleanTitle,
-        startIso: tomorrow.toISOString(),
+        startIso: start.toISOString(),
         endIso: end.toISOString(),
         isAllDay: false,
         durationMinutes: 30,
@@ -154,17 +268,17 @@ function extractWithRuleEngine(
     }
     // 2. Day of week detection (e.g. Friday, Monday)
     else if (lower.includes("friday")) {
-      const friday = getNextDayOfWeek(5, anchorDate);
+      const fridayCal = getNextDayOfWeek(5);
       const isDeadline = lower.includes("due") || lower.includes("by friday") || lower.includes("before friday") || lower.includes("proposal") || lower.includes("invoice") || lower.includes("pay");
 
       if (isDeadline) {
-        // 30 min block ending at 5 PM (16:30 - 17:00) per PRD
-        friday.setHours(16, 30, 0, 0);
-        const endFriday = new Date(friday.getTime() + 30 * 60 * 1000);
+        // 30 min block ending at 5 PM (16:30 - 17:00) in user's timezone per PRD
+        const startFriday = zonedTimeToUtc(fridayCal.year, fridayCal.month, fridayCal.day, 16, 30, timezone);
+        const endFriday = new Date(startFriday.getTime() + 30 * 60 * 1000);
         events.push({
           id: `evt-${idCounter++}`,
           title: `[Deadline] ${cleanTitle.replace(/due|by\s+friday/gi, "").trim() || "Client Proposal"}`,
-          startIso: friday.toISOString(),
+          startIso: startFriday.toISOString(),
           endIso: endFriday.toISOString(),
           isAllDay: false,
           durationMinutes: 30,
@@ -173,7 +287,8 @@ function extractWithRuleEngine(
         });
       } else {
         // All-day event
-        const dateStr = friday.toISOString().split("T")[0];
+        const pad = (n: number) => n.toString().padStart(2, "0");
+        const dateStr = `${fridayCal.year}-${pad(fridayCal.month)}-${pad(fridayCal.day)}`;
         events.push({
           id: `evt-${idCounter++}`,
           title: cleanTitle,
@@ -187,15 +302,14 @@ function extractWithRuleEngine(
       }
     }
     else if (lower.includes("monday")) {
-      const monday = getNextDayOfWeek(1, anchorDate);
-      let hours = 10; // Default 10 AM for Monday sync per PRD
-      monday.setHours(hours, 0, 0, 0);
-      const endMonday = new Date(monday.getTime() + 30 * 60 * 1000);
+      const mondayCal = getNextDayOfWeek(1);
+      const startMonday = zonedTimeToUtc(mondayCal.year, mondayCal.month, mondayCal.day, 10, 0, timezone);
+      const endMonday = new Date(startMonday.getTime() + 30 * 60 * 1000);
 
       events.push({
         id: `evt-${idCounter++}`,
         title: cleanTitle.includes("sync") ? cleanTitle : `Sync: ${cleanTitle}`,
-        startIso: monday.toISOString(),
+        startIso: startMonday.toISOString(),
         endIso: endMonday.toISOString(),
         isAllDay: false,
         durationMinutes: 30,
@@ -308,7 +422,7 @@ OUTPUT FORMAT: Respond ONLY with a valid JSON object matching this schema with N
 
             const response = await fetch(`${baseUrl}/v1/messages`, {
               method: "POST",
-              signal: AbortSignal.timeout(3000),
+              signal: AbortSignal.timeout(18000),
               headers: {
                 "Content-Type": "application/json",
                 "x-api-key": apiKey,
@@ -367,6 +481,21 @@ OUTPUT FORMAT: Respond ONLY with a valid JSON object matching this schema with N
           { status: 500, headers: corsHeaders }
         );
       }
+    }
+
+    // Serve built frontend static files in production / Docker when dist/ exists
+    if (HAS_DIST && req.method === "GET" && !url.pathname.startsWith("/api/")) {
+      const requestedPath = url.pathname === "/" ? "index.html" : url.pathname.replace(/^\/+/, "");
+      const safePath = normalize(requestedPath).replace(/^(\.\.(\/|\\|$))+/, "");
+      const filePath = join(DIST_DIR, safePath);
+      const file = Bun.file(filePath);
+
+      if (await file.exists()) {
+        return new Response(file);
+      }
+
+      // SPA fallback to index.html
+      return new Response(Bun.file(join(DIST_DIR, "index.html")));
     }
 
     return new Response("Not Found", { status: 404, headers: corsHeaders });

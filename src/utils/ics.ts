@@ -72,8 +72,12 @@ export function buildIcsContent(events: CalendarEvent[]): string {
 
     if (event.isAllDay) {
       lines.push(`DTSTART;VALUE=DATE:${formatIcsDate(startDate)}`);
-      // For all-day events in RFC 5545, DTEND is exclusive (next day) or matching date
-      lines.push(`DTEND;VALUE=DATE:${formatIcsDate(endDate)}`);
+      // For all-day events in RFC 5545, DTEND is exclusive (next day)
+      const effectiveEndDate =
+        endDate.getTime() <= startDate.getTime()
+          ? new Date(startDate.getTime() + 24 * 60 * 60 * 1000)
+          : endDate;
+      lines.push(`DTEND;VALUE=DATE:${formatIcsDate(effectiveEndDate)}`);
     } else {
       lines.push(`DTSTART:${formatIcsUtc(startDate)}`);
       lines.push(`DTEND:${formatIcsUtc(endDate)}`);

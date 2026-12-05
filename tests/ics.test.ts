@@ -70,6 +70,23 @@ describe("RFC 5545 Calendar Generation Verification", () => {
     expect(ics).toContain("END:VEVENT\r\n");
   });
 
+  it("shifts All-Day DTEND to H+1 when startIso equals endIso for RFC 5545 exclusivity", () => {
+    const sameDayAllDayEvent: CalendarEvent = {
+      id: "allday-same-789",
+      title: "Team Offsite",
+      startIso: "2026-11-06",
+      endIso: "2026-11-06",
+      isAllDay: true,
+      durationMinutes: 1440,
+      type: "event"
+    };
+
+    const ics = buildIcsContent([sameDayAllDayEvent]);
+
+    expect(ics).toContain("DTSTART;VALUE=DATE:20261106\r\n");
+    expect(ics).toContain("DTEND;VALUE=DATE:20261107\r\n");
+  });
+
   it("bundles multiple events in a single VCALENDAR document", () => {
     const events: CalendarEvent[] = [
       {

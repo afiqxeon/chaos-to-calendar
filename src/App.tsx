@@ -14,7 +14,7 @@ export const App: React.FC = () => {
   const [validationError, setValidationError] = useState<string | null>(null);
   const [serverError, setServerError] = useState<string | null>(null);
   const [hasProcessed, setHasProcessed] = useState<boolean>(false);
-  const [source, setSource] = useState<string | null>(null);
+  const [source, setSource] = useState<"llm" | "parser" | null>(null);
 
   const handleToggleTask = (id: string) => {
     setTasks(prev =>
@@ -134,8 +134,19 @@ export const App: React.FC = () => {
                 <CheckCircle2 className="w-4 h-4 text-emerald-400" />
                 <span className="font-medium text-zinc-200">Processing Complete</span>
                 {source && (
-                  <span className="font-mono text-[10px] px-2 py-0.5 rounded bg-zinc-900 border border-zinc-800 text-zinc-400">
-                    engine: {source}
+                  <span
+                    className={`inline-flex items-center space-x-1.5 font-mono text-[11px] font-medium px-2.5 py-0.5 rounded-full border ${
+                      source === "llm"
+                        ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/20"
+                        : "bg-amber-500/10 text-amber-400 border-amber-500/20"
+                    }`}
+                  >
+                    <span
+                      className={`w-1.5 h-1.5 rounded-full ${
+                        source === "llm" ? "bg-emerald-400" : "bg-amber-400"
+                      }`}
+                    />
+                    <span>{source === "llm" ? "AI Mode" : "Offline Rule Mode"}</span>
                   </span>
                 )}
               </div>

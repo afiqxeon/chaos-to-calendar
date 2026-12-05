@@ -15,6 +15,8 @@ export const App: React.FC = () => {
   const [serverError, setServerError] = useState<string | null>(null);
   const [hasProcessed, setHasProcessed] = useState<boolean>(false);
   const [source, setSource] = useState<"llm" | "parser" | null>(null);
+  const [imageBase64, setImageBase64] = useState<string | null>(null);
+  const [imageMimeType, setImageMimeType] = useState<"image/png" | "image/jpeg" | "image/webp" | null>(null);
 
   const handleToggleTask = (id: string) => {
     setTasks(prev =>
@@ -26,8 +28,8 @@ export const App: React.FC = () => {
     const trimmed = notes.trim();
     const words = trimmed ? trimmed.split(/\s+/).length : 0;
 
-    if (words < 5) {
-      setValidationError("Please paste some meeting notes or click 'Load Sample' to test (minimum 5 words).");
+    if (words < 5 && !imageBase64) {
+      setValidationError("Please paste some meeting notes (minimum 5 words) or attach an image.");
       return;
     }
 
@@ -41,6 +43,7 @@ export const App: React.FC = () => {
 
       const payload = JSON.stringify({
         notes: trimmed,
+        ...(imageBase64 && imageMimeType ? { imageBase64, imageMimeType } : {}),
         anchorTimestamp,
         timezone
       });
@@ -104,6 +107,12 @@ export const App: React.FC = () => {
         <NoteInputArea
           notes={notes}
           setNotes={setNotes}
+          imageBase64={imageBase64}
+          imageMimeType={imageMimeType}
+          onImageChange={(b64, mime) => {
+            setImageBase64(b64);
+            setImageMimeType(mime);
+          }}
           onProcess={handleProcessNotes}
           isLoading={isLoading}
           validationError={validationError}

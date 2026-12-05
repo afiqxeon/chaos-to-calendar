@@ -5,6 +5,9 @@ import { ActionTask, CalendarEvent, ExtractionResponseSchema } from "./src/types
 const PORT = Number(process.env.PORT) || 3001;
 const DIST_DIR = join(process.cwd(), "dist");
 const HAS_DIST = existsSync(join(DIST_DIR, "index.html"));
+const ALLOWED_IMAGE_MIME_TYPES = ["image/png", "image/jpeg", "image/webp"] as const;
+type AllowedImageMimeType = (typeof ALLOWED_IMAGE_MIME_TYPES)[number];
+const MAX_IMAGE_BYTES = 4 * 1024 * 1024; // 4MB
 
 /**
  * Extract calendar date/time parts of an instant in a specific IANA timezone.
@@ -352,33 +355,65 @@ const server = Bun.serve({
       try {
         const body = await req.json() as {
           notes?: string;
+          imageBase64?: string;
+          imageMimeType?: string;
           anchorTimestamp?: string;
           timezone?: string;
           apiKey?: string;
         };
 
         const notes = body.notes?.trim() || "";
+        const rawImageBase64 = body.imageBase64?.trim() || "";
+        const cleanImageBase64 = rawImageBase64.replace(/^data:image\/[a-zA-Z0-9+.-]+;base64,/, "");
+        const imageMimeType = body.imageMimeType?.trim();
         const anchorTimestamp = body.anchorTimestamp || new Date().toISOString();
         const timezone = body.timezone || "UTC";
         const anchorDate = new Date(anchorTimestamp);
 
-        // Validation per PRD: minimum 5 words
+        const hasImage = cleanImageBase64.length > 0;
+        if (hasImage) {
+          if (!imageMimeType || !ALLOWED_IMAGE_MIME_TYPES.includes(imageMimeType as AllowedImageMimeType)) {
+            return Response.json(
+              { error: "Unsupported image format. Please use PNG, JPEG, or WEBP." },
+              { status: 400, headers: corsHeaders }
+            );
+          }
+
+          const decodedBytes = Buffer.from(cleanImageBase64, "base64").byteLength;
+          if (decodedBytes === 0 || decodedBytes > MAX_IMAGE_BYTES) {
+            return Response.json(
+              { error: "Image must be a valid non-empty file up to 4MB." },
+              { status: 400, headers: corsHeaders }
+            );
+          }
+        }
+
+        // Validation: >= 5 words OR valid imageBase64
         const words = notes.split(/\s+/).filter(Boolean);
-        if (words.length < 5) {
+        const hasValidNotes = words.length >= 5;
+        if (!hasValidNotes && !hasImage) {
           return Response.json(
-            { error: "Please paste some meeting notes or click 'Load Sample' to test." },
+            { error: "Please paste some meeting notes (minimum 5 words) or attach an image." },
             { status: 400, headers: corsHeaders }
           );
         }
 
         const apiKey = body.apiKey || process.env.ANTHROPIC_AUTH_TOKEN || "";
         const baseUrl = process.env.ANTHROPIC_BASE_URL || "https://api.anthropic.com";
+        const hasActiveApiKey = Boolean(apiKey && !apiKey.includes("inactive"));
+
+        if (hasImage && !hasActiveApiKey && !notes) {
+          return Response.json(
+            { error: "Image extraction requires an active API key. Paste text or use Voice Memo for offline mode." },
+            { status: 400, headers: corsHeaders }
+          );
+        }
 
         let extractionResult: { tasks: ActionTask[]; events: CalendarEvent[] } | null = null;
         let source: "llm" | "parser" = "parser";
 
         // Attempt LLM Extraction if API key is provided
-        if (apiKey && !apiKey.includes("inactive")) {
+        if (hasActiveApiKey) {
           try {
             const systemPrompt = `You are Chaos-to-Calendar, an expert task extractor and calendar normalizer.
 You extract action items with priorities and normalize dates/times relative to the given reference anchor timestamp.
@@ -420,7 +455,26 @@ OUTPUT FORMAT: Respond ONLY with a valid JSON object matching this schema with N
   ]
 }`;
 
-            const response = await fetch(`${baseUrl}/v1/messages`, {
+              const userContent = hasImage
+                ? [
+                    {
+                      type: "image",
+                      source: {
+                        type: "base64",
+                        media_type: imageMimeType as AllowedImageMimeType,
+                        data: cleanImageBase64
+                      }
+                    },
+                    {
+                      type: "text",
+                      text: notes
+                        ? `Extract all action items, tasks, and calendar schedules/events from this whiteboard photo or chat screenshot, and combine them with the following notes:\n\n${notes}`
+                        : "Extract all action items, tasks, and calendar schedules/events visible in this whiteboard photo or chat screenshot."
+                    }
+                  ]
+                : notes;
+
+              const response = await fetch(`${baseUrl}/v1/messages`, {
               method: "POST",
               signal: AbortSignal.timeout(18000),
               headers: {
@@ -433,7 +487,7 @@ OUTPUT FORMAT: Respond ONLY with a valid JSON object matching this schema with N
                 model: "claude-3-5-sonnet-20241022",
                 max_tokens: 1500,
                 system: systemPrompt,
-                messages: [{ role: "user", content: notes }]
+                messages: [{ role: "user", content: userContent }]
               })
             });
 

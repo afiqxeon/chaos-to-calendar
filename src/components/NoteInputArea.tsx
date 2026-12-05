@@ -1,10 +1,18 @@
 import React, { useState, useRef, useEffect } from "react";
-import { Sparkles, FileText, ArrowRight, AlertCircle, ChevronDown, Check, MessageSquare, Terminal, Mic } from "lucide-react";
+import { Sparkles, FileText, ArrowRight, AlertCircle, ChevronDown, Check, MessageSquare, Terminal, Mic, MicOff, ImagePlus, X } from "lucide-react";
 import { SAMPLE_PRESETS, SamplePreset } from "../utils/samples";
+
+export type SupportedImageMimeType = "image/png" | "image/jpeg" | "image/webp";
+
+const ALLOWED_IMAGE_MIME_TYPES: SupportedImageMimeType[] = ["image/png", "image/jpeg", "image/webp"];
+const MAX_IMAGE_SIZE_BYTES = 4 * 1024 * 1024; // 4MB
 
 interface NoteInputAreaProps {
   notes: string;
-  setNotes: (notes: string) => void;
+  setNotes: React.Dispatch<React.SetStateAction<string>>;
+  imageBase64: string | null;
+  imageMimeType: SupportedImageMimeType | null;
+  onImageChange: (base64: string | null, mimeType: SupportedImageMimeType | null) => void;
   onProcess: () => void;
   isLoading: boolean;
   validationError: string | null;
@@ -14,6 +22,9 @@ interface NoteInputAreaProps {
 export const NoteInputArea: React.FC<NoteInputAreaProps> = ({
   notes,
   setNotes,
+  imageBase64,
+  imageMimeType,
+  onImageChange,
   onProcess,
   isLoading,
   validationError,
@@ -21,9 +32,32 @@ export const NoteInputArea: React.FC<NoteInputAreaProps> = ({
 }) => {
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [selectedPresetId, setSelectedPresetId] = useState<string>("engineering-sync");
+  const [isDragging, setIsDragging] = useState(false);
+  const [isListening, setIsListening] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const recognitionRef = useRef<any>(null);
+
+  const SpeechRecognitionAPI =
+    typeof window !== "undefined"
+      ? (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition
+      : null;
+  const isSpeechSupported = Boolean(SpeechRecognitionAPI);
 
   const wordCount = notes.trim() ? notes.trim().split(/\s+/).length : 0;
+
+  // Cleanup active speech recognition on unmount
+  useEffect(() => {
+    return () => {
+      if (recognitionRef.current) {
+        try {
+          recognitionRef.current.stop();
+        } catch {
+          // Ignore stop errors during unmount
+        }
+      }
+    };
+  }, []);
 
   // Close dropdown on outside click
   useEffect(() => {
@@ -45,7 +79,123 @@ export const NoteInputArea: React.FC<NoteInputAreaProps> = ({
 
   const handleClear = () => {
     setNotes("");
+    onImageChange(null, null);
     setValidationError(null);
+  };
+
+  const handleImageFile = (file: File) => {
+    if (!ALLOWED_IMAGE_MIME_TYPES.includes(file.type as SupportedImageMimeType)) {
+      setValidationError("Unsupported image format. Please upload PNG, JPEG, or WEBP.");
+      return;
+    }
+    if (file.size > MAX_IMAGE_SIZE_BYTES) {
+      setValidationError("Image exceeds 4MB limit. Please choose a smaller image.");
+      return;
+    }
+
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = typeof reader.result === "string" ? reader.result : "";
+      const base64 = result.includes(",") ? result.split(",")[1] : result;
+      if (!base64) {
+        setValidationError("Failed to read image file.");
+        return;
+      }
+      onImageChange(base64, file.type as SupportedImageMimeType);
+      setValidationError(null);
+    };
+    reader.onerror = () => {
+      setValidationError("Failed to read image file.");
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleFileInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (file) {
+      handleImageFile(file);
+    }
+    e.target.value = "";
+  };
+
+  const handleDragOver = (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    if (!isLoading) setIsDragging(true);
+  };
+
+  const handleDragLeave = (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    setIsDragging(false);
+  };
+
+  const handleDrop = (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    setIsDragging(false);
+    if (isLoading) return;
+    const file = e.dataTransfer.files?.[0];
+    if (file) {
+      handleImageFile(file);
+    }
+  };
+
+  const handlePaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    const items = e.clipboardData?.items;
+    if (!items) return;
+    for (const item of Array.from(items)) {
+      if (item.type.startsWith("image/")) {
+        const file = item.getAsFile();
+        if (file) {
+          e.preventDefault();
+          handleImageFile(file);
+          break;
+        }
+      }
+    }
+  };
+
+  const toggleVoiceRecording = () => {
+    if (!SpeechRecognitionAPI || isLoading) return;
+
+    if (isListening && recognitionRef.current) {
+      recognitionRef.current.stop();
+      setIsListening(false);
+      return;
+    }
+
+    try {
+      const recognition = new SpeechRecognitionAPI();
+      recognition.continuous = true;
+      recognition.interimResults = false;
+      recognition.lang = navigator.language || "en-US";
+
+      recognition.onresult = (event: any) => {
+        let newTranscript = "";
+        for (let i = event.resultIndex; i < event.results.length; i++) {
+          if (event.results[i].isFinal) {
+            newTranscript += event.results[i][0].transcript + " ";
+          }
+        }
+        const cleaned = newTranscript.trim();
+        if (cleaned) {
+          setNotes(prev => (prev.trim() ? `${prev.trim()} ${cleaned}` : cleaned));
+          if (validationError) setValidationError(null);
+        }
+      };
+
+      recognition.onerror = () => {
+        setIsListening(false);
+      };
+
+      recognition.onend = () => {
+        setIsListening(false);
+      };
+
+      recognitionRef.current = recognition;
+      recognition.start();
+      setIsListening(true);
+    } catch {
+      setIsListening(false);
+    }
   };
 
   const handleChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
@@ -79,7 +229,7 @@ export const NoteInputArea: React.FC<NoteInputAreaProps> = ({
         </div>
 
         <div className="flex items-center space-x-2 relative" ref={dropdownRef}>
-          {notes && (
+          {(notes || imageBase64) && (
             <button
               type="button"
               onClick={handleClear}
@@ -160,16 +310,56 @@ export const NoteInputArea: React.FC<NoteInputAreaProps> = ({
         </div>
       </div>
 
-      <div className="relative">
+      <div
+        className={`relative rounded-lg transition-all ${
+          isDragging ? "ring-2 ring-emerald-500/60 bg-emerald-500/5" : ""
+        }`}
+        onDragOver={handleDragOver}
+        onDragLeave={handleDragLeave}
+        onDrop={handleDrop}
+      >
         <textarea
           value={notes}
           onChange={handleChange}
+          onPaste={handlePaste}
           disabled={isLoading}
           rows={6}
-          placeholder="Paste messy meeting fragments, voice notes, or chat threads with deadlines (e.g. 'Fix auth bug by tomorrow 2 PM, proposal due Friday 5 PM, sync call Monday 10 AM')..."
+          placeholder="Paste messy meeting fragments, voice notes, chat threads, or drop/paste a whiteboard screenshot (PNG/JPEG/WEBP, max 4MB)..."
           className="w-full bg-zinc-950/80 border border-zinc-800 focus:border-emerald-500/60 focus:ring-1 focus:ring-emerald-500/30 rounded-lg p-3.5 text-sm text-zinc-100 placeholder-zinc-500 font-sans resize-y focus:outline-none transition-all leading-relaxed"
         />
+
+        {isDragging && (
+          <div className="pointer-events-none absolute inset-0 rounded-lg border-2 border-dashed border-emerald-400/70 bg-zinc-950/70 flex items-center justify-center text-xs font-medium text-emerald-300">
+            Drop whiteboard photo or screenshot here
+          </div>
+        )}
       </div>
+
+      {/* Image Thumbnail Preview */}
+      {imageBase64 && imageMimeType && (
+        <div className="mt-3 flex items-center justify-between bg-zinc-950/80 border border-zinc-800 rounded-lg p-2.5 animate-fadeIn">
+          <div className="flex items-center space-x-3">
+            <img
+              src={`data:${imageMimeType};base64,${imageBase64}`}
+              alt="Attached visual capture"
+              className="w-12 h-12 object-cover rounded-md border border-zinc-700"
+            />
+            <div>
+              <p className="text-xs font-medium text-zinc-200">Visual Capture Attached</p>
+              <p className="text-[11px] font-mono text-zinc-400">{imageMimeType}</p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => onImageChange(null, null)}
+            disabled={isLoading}
+            title="Remove image"
+            className="p-1.5 rounded-md text-zinc-400 hover:text-rose-400 hover:bg-zinc-900 transition-colors"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
 
       {validationError && (
         <div className="mt-3 flex items-center space-x-2 text-rose-400 bg-rose-500/10 border border-rose-500/20 rounded-lg p-2.5 text-xs animate-fadeIn">
@@ -179,16 +369,59 @@ export const NoteInputArea: React.FC<NoteInputAreaProps> = ({
       )}
 
       <div className="mt-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-2 border-t border-zinc-800/60">
-        <p className="text-xs text-zinc-400">
-          Relative deadlines (<span className="text-zinc-300 font-mono">tomorrow</span>, <span className="text-zinc-300 font-mono">Friday</span>) are anchored to your local system time.
-        </p>
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="image/png,image/jpeg,image/webp"
+            onChange={handleFileInputChange}
+            className="hidden"
+          />
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            disabled={isLoading}
+            className="flex items-center space-x-1.5 text-xs font-medium text-zinc-300 hover:text-zinc-100 bg-zinc-800/70 hover:bg-zinc-800 border border-zinc-700/80 px-3 py-1.5 rounded-lg transition-colors cursor-pointer disabled:opacity-50"
+            title="Upload whiteboard photo or chat screenshot (PNG, JPEG, WEBP, max 4MB)"
+          >
+            <ImagePlus className="w-3.5 h-3.5 text-cyan-400" />
+            <span>Attach Image</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={toggleVoiceRecording}
+            disabled={isLoading || !isSpeechSupported}
+            title={
+              !isSpeechSupported
+                ? "Voice input is not supported in this browser"
+                : isListening
+                ? "Stop voice recording"
+                : "Start voice brain dump"
+            }
+            className={`flex items-center space-x-1.5 text-xs font-medium px-3 py-1.5 rounded-lg border transition-all ${
+              !isSpeechSupported
+                ? "bg-zinc-900/60 text-zinc-500 border-zinc-800 cursor-not-allowed opacity-60"
+                : isListening
+                ? "bg-rose-500/15 text-rose-400 border-rose-500/40 cursor-pointer"
+                : "bg-zinc-800/70 hover:bg-zinc-800 text-zinc-300 hover:text-zinc-100 border-zinc-700/80 cursor-pointer"
+            }`}
+          >
+            {!isSpeechSupported ? (
+              <MicOff className="w-3.5 h-3.5 text-zinc-500" />
+            ) : (
+              <Mic className={`w-3.5 h-3.5 ${isListening ? "text-rose-400 animate-pulse" : "text-amber-400"}`} />
+            )}
+            <span>{isListening ? "Listening..." : "Voice Memo"}</span>
+          </button>
+        </div>
 
         <button
           type="button"
           onClick={onProcess}
-          disabled={isLoading}
+          disabled={isLoading || (!notes.trim() && !imageBase64)}
           className={`flex items-center justify-center space-x-2 px-5 py-2.5 rounded-lg text-sm font-medium transition-all shadow-lg ${
-            isLoading
+            isLoading || (!notes.trim() && !imageBase64)
               ? "bg-zinc-800 text-zinc-400 cursor-not-allowed border border-zinc-700"
               : "bg-emerald-600 hover:bg-emerald-500 text-white shadow-emerald-600/20 hover:shadow-emerald-500/30 cursor-pointer active:scale-[0.99]"
           }`}

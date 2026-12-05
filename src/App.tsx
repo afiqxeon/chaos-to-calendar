@@ -1,10 +1,12 @@
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import { Header } from "./components/Header";
 import { NoteInputArea } from "./components/NoteInputArea";
 import { ActionItemsList } from "./components/ActionItemsList";
 import { CalendarEventsList } from "./components/CalendarEventsList";
 import { ActionTask, CalendarEvent } from "./types";
-import { AlertCircle, Sparkles, CheckCircle2 } from "lucide-react";
+import { scrubPii, restorePii } from "./utils/privacy";
+import { ParsedEvent, parseExistingIcs, detectConflicts, findNextFreeSlot } from "./utils/conflict";
+import { AlertCircle, CheckCircle2 } from "lucide-react";
 
 export const App: React.FC = () => {
   const [notes, setNotes] = useState<string>("");
@@ -17,6 +19,41 @@ export const App: React.FC = () => {
   const [source, setSource] = useState<"llm" | "parser" | null>(null);
   const [imageBase64, setImageBase64] = useState<string | null>(null);
   const [imageMimeType, setImageMimeType] = useState<"image/png" | "image/jpeg" | "image/webp" | null>(null);
+  const [piiMaskedCount, setPiiMaskedCount] = useState<number>(0);
+  const [existingEvents, setExistingEvents] = useState<ParsedEvent[]>([]);
+
+  const conflicts = useMemo(
+    () => detectConflicts(events, existingEvents),
+    [events, existingEvents]
+  );
+
+  const handleUploadExistingIcs = (icsText: string) => {
+    setExistingEvents(parseExistingIcs(icsText));
+  };
+
+  const handleClearExistingIcs = () => {
+    setExistingEvents([]);
+  };
+
+  const handleMoveToNextFreeSlot = (eventId: string) => {
+    const target = events.find(evt => evt.id === eventId);
+    if (!target) return;
+    const nextSlot = findNextFreeSlot(target, existingEvents);
+    if (!nextSlot) return;
+
+    setEvents(prev =>
+      prev.map(evt =>
+        evt.id === eventId
+          ? {
+              ...evt,
+              startIso: nextSlot.startIso,
+              endIso: nextSlot.endIso,
+              isAllDay: false
+            }
+          : evt
+      )
+    );
+  };
 
   const handleToggleTask = (id: string) => {
     setTasks(prev =>
@@ -40,9 +77,10 @@ export const App: React.FC = () => {
     try {
       const anchorTimestamp = new Date().toISOString();
       const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+      const { scrubbedText, map: piiMap, count: maskedCount } = scrubPii(trimmed);
 
       const payload = JSON.stringify({
-        notes: trimmed,
+        notes: scrubbedText,
         ...(imageBase64 && imageMimeType ? { imageBase64, imageMimeType } : {}),
         anchorTimestamp,
         timezone
@@ -76,8 +114,11 @@ export const App: React.FC = () => {
       }
 
       const data = await res.json();
-      setTasks(data.tasks || []);
-      setEvents(data.events || []);
+      const restoredTasks = restorePii<ActionTask[]>(data.tasks || [], piiMap);
+      const restoredEvents = restorePii<CalendarEvent[]>(data.events || [], piiMap);
+      setTasks(restoredTasks);
+      setEvents(restoredEvents);
+      setPiiMaskedCount(maskedCount);
       setSource(data.source || null);
       setHasProcessed(true);
     } catch (err: any) {
@@ -158,6 +199,11 @@ export const App: React.FC = () => {
                     <span>{source === "llm" ? "AI Mode" : "Offline Rule Mode"}</span>
                   </span>
                 )}
+                {piiMaskedCount > 0 && (
+                  <span className="inline-flex items-center space-x-1 font-mono text-[11px] font-medium px-2.5 py-0.5 rounded-full border bg-cyan-500/10 text-cyan-300 border-cyan-500/20">
+                    <span>🛡️ {piiMaskedCount} PII masked locally before AI</span>
+                  </span>
+                )}
               </div>
               <span className="text-[11px] text-zinc-500">
                 Extracted {tasks.length} {tasks.length === 1 ? "task" : "tasks"} & {events.length} {events.length === 1 ? "event" : "events"}
@@ -166,7 +212,14 @@ export const App: React.FC = () => {
 
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 min-h-[380px]">
               <ActionItemsList tasks={tasks} onToggleTask={handleToggleTask} />
-              <CalendarEventsList events={events} />
+              <CalendarEventsList
+                events={events}
+                existingEventsCount={existingEvents.length}
+                conflicts={conflicts}
+                onUploadExistingIcs={handleUploadExistingIcs}
+                onClearExistingIcs={handleClearExistingIcs}
+                onMoveToNextFreeSlot={handleMoveToNextFreeSlot}
+              />
             </div>
           </div>
         )}

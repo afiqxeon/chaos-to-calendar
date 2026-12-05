@@ -1,0 +1,220 @@
+import { CalendarEvent } from "../types";
+
+export interface ParsedEvent {
+  summary: string;
+  start: Date;
+  end: Date;
+}
+
+export interface ConflictInfo {
+  summary: string;
+  start: Date;
+  end: Date;
+}
+
+function unescapeIcsText(text: string): string {
+  return text
+    .replace(/\\n/gi, "\n")
+    .replace(/\\,/g, ",")
+    .replace(/\\;/g, ";")
+    .replace(/\\\\/g, "\\");
+}
+
+function parseIcsDateValue(value: string): { date: Date; isDateOnly: boolean } | null {
+  const trimmed = value.trim();
+
+  // Format: YYYYMMDD (All-day DATE)
+  const dateOnlyMatch = trimmed.match(/^(\d{4})(\d{2})(\d{2})$/);
+  if (dateOnlyMatch) {
+    const [, y, m, d] = dateOnlyMatch;
+    return {
+      date: new Date(Date.UTC(Number(y), Number(m) - 1, Number(d), 0, 0, 0)),
+      isDateOnly: true
+    };
+  }
+
+  // Format: YYYYMMDDTHHMMSSZ (UTC)
+  const utcMatch = trimmed.match(/^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z$/);
+  if (utcMatch) {
+    const [, y, m, d, hh, mm, ss] = utcMatch;
+    return {
+      date: new Date(Date.UTC(Number(y), Number(m) - 1, Number(d), Number(hh), Number(mm), Number(ss))),
+      isDateOnly: false
+    };
+  }
+
+  // Format: YYYYMMDDTHHMMSS (Floating / TZID local)
+  const localMatch = trimmed.match(/^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})$/);
+  if (localMatch) {
+    const [, y, m, d, hh, mm, ss] = localMatch;
+    return {
+      date: new Date(Number(y), Number(m) - 1, Number(d), Number(hh), Number(mm), Number(ss)),
+      isDateOnly: false
+    };
+  }
+
+  return null;
+}
+
+/**
+ * Lightweight client-side RFC 5545 .ics parser extracting VEVENT summaries and time ranges.
+ */
+export function parseExistingIcs(icsText: string): ParsedEvent[] {
+  // Unfold RFC 5545 continuation lines
+  const unfolded = icsText.replace(/\r?\n[ \t]/g, "");
+  const lines = unfolded.split(/\r?\n/);
+
+  const events: ParsedEvent[] = [];
+  let inEvent = false;
+  let summary = "Untitled Event";
+  let start: { date: Date; isDateOnly: boolean } | null = null;
+  let end: { date: Date; isDateOnly: boolean } | null = null;
+
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (line === "BEGIN:VEVENT") {
+      inEvent = true;
+      summary = "Untitled Event";
+      start = null;
+      end = null;
+      continue;
+    }
+
+    if (line === "END:VEVENT") {
+      if (inEvent && start) {
+        const endDate =
+          end?.date ||
+          new Date(start.date.getTime() + (start.isDateOnly ? 24 * 60 * 60 * 1000 : 30 * 60 * 1000));
+        events.push({
+          summary,
+          start: start.date,
+          end: endDate
+        });
+      }
+      inEvent = false;
+      continue;
+    }
+
+    if (!inEvent) continue;
+
+    const colonIdx = line.indexOf(":");
+    if (colonIdx === -1) continue;
+
+    const keyPart = line.slice(0, colonIdx).toUpperCase();
+    const valPart = line.slice(colonIdx + 1);
+    const propName = keyPart.split(";")[0];
+
+    if (propName === "SUMMARY") {
+      summary = unescapeIcsText(valPart) || "Untitled Event";
+    } else if (propName === "DTSTART") {
+      start = parseIcsDateValue(valPart);
+    } else if (propName === "DTEND") {
+      end = parseIcsDateValue(valPart);
+    }
+  }
+
+  return events;
+}
+
+function getEventBounds(event: CalendarEvent): { start: Date; end: Date } {
+  const start = new Date(event.startIso);
+  let end = new Date(event.endIso);
+  if (event.isAllDay && end.getTime() <= start.getTime()) {
+    end = new Date(start.getTime() + 24 * 60 * 60 * 1000);
+  }
+  return { start, end };
+}
+
+/**
+ * Detects time overlaps between newly extracted events and existing calendar events.
+ * Returns a map of newEvent.id -> conflicting existing events.
+ */
+export function detectConflicts(
+  newEvents: CalendarEvent[],
+  existingEvents: ParsedEvent[]
+): Record<string, ConflictInfo[]> {
+  const conflicts: Record<string, ConflictInfo[]> = {};
+
+  for (const newEvent of newEvents) {
+    const { start, end } = getEventBounds(newEvent);
+    if (isNaN(start.getTime()) || isNaN(end.getTime())) continue;
+
+    const overlapping = existingEvents.filter(
+      existing => start.getTime() < existing.end.getTime() && end.getTime() > existing.start.getTime()
+    );
+
+    if (overlapping.length > 0) {
+      conflicts[newEvent.id] = overlapping.map(item => ({
+        summary: item.summary,
+        start: item.start,
+        end: item.end
+      }));
+    }
+  }
+
+  return conflicts;
+}
+
+/**
+ * Finds the nearest next conflict-free slot on the same day or next workday
+ * within working hours (08:00 - 18:00) preserving the event's duration.
+ */
+export function findNextFreeSlot(
+  event: CalendarEvent,
+  existingEvents: ParsedEvent[]
+): { startIso: string; endIso: string } | null {
+  const durationMinutes = event.durationMinutes > 0 ? event.durationMinutes : 30;
+  const durationMs = durationMinutes * 60 * 1000;
+  const STEP_MS = 15 * 60 * 1000;
+  const WORK_START_HOUR = 8;
+  const WORK_END_HOUR = 18;
+
+  const initialStart = new Date(event.startIso);
+  if (isNaN(initialStart.getTime())) return null;
+
+  let cursor = new Date(initialStart.getTime());
+
+  // Search up to 14 days ahead
+  for (let dayOffset = 0; dayOffset < 14; dayOffset++) {
+    const dayStart = new Date(cursor.getTime());
+    dayStart.setHours(WORK_START_HOUR, 0, 0, 0);
+
+    const dayEnd = new Date(cursor.getTime());
+    dayEnd.setHours(WORK_END_HOUR, 0, 0, 0);
+
+    // Skip weekends when advancing beyond the initial day
+    const dayOfWeek = cursor.getDay();
+    if (dayOffset > 0 && (dayOfWeek === 0 || dayOfWeek === 6)) {
+      cursor = new Date(dayStart.getTime() + 24 * 60 * 60 * 1000);
+      continue;
+    }
+
+    if (cursor.getTime() < dayStart.getTime()) {
+      cursor = new Date(dayStart.getTime());
+    }
+
+    while (cursor.getTime() + durationMs <= dayEnd.getTime()) {
+      const candidateStart = cursor.getTime();
+      const candidateEnd = candidateStart + durationMs;
+
+      const hasOverlap = existingEvents.some(
+        existing =>
+          candidateStart < existing.end.getTime() && candidateEnd > existing.start.getTime()
+      );
+
+      if (!hasOverlap) {
+        return {
+          startIso: new Date(candidateStart).toISOString(),
+          endIso: new Date(candidateEnd).toISOString()
+        };
+      }
+
+      cursor = new Date(candidateStart + STEP_MS);
+    }
+
+    // Move to 08:00 of the next day
+    cursor = new Date(dayStart.getTime() + 24 * 60 * 60 * 1000);
+  }
+
+  return null;
+}

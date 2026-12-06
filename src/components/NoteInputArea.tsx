@@ -17,7 +17,10 @@ interface NoteInputAreaProps {
   onImageChange: (base64: string | null, mimeType: SupportedImageMimeType | null) => void;
   onProcess: () => void;
   onTryDemo: () => void;
-  onResetWorkspace: () => void;
+  onResetWorkspace: (onConfirmed?: () => void) => void;
+  onSelectSample: (sampleText: string, onConfirmed?: () => void) => void;
+  onVoiceStart: () => void;
+  onConfirmResultReset: (action: () => void) => void;
   hasResults: boolean;
   isDemoUnmodified?: boolean;
   isLoading: boolean;
@@ -36,6 +39,9 @@ export const NoteInputArea: React.FC<NoteInputAreaProps> = ({
   onProcess,
   onTryDemo,
   onResetWorkspace,
+  onSelectSample,
+  onVoiceStart,
+  onConfirmResultReset,
   hasResults,
   isDemoUnmodified = false,
   isLoading,
@@ -86,14 +92,7 @@ export const NoteInputArea: React.FC<NoteInputAreaProps> = ({
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, []);
 
-  const handleSelectPreset = (preset: SamplePreset) => {
-    setSelectedPresetId(preset.id);
-    setNotes(preset.content);
-    setValidationError(null);
-    setDropdownOpen(false);
-  };
-
-  const handleClear = () => {
+  const stopActiveVoice = () => {
     if (isListening || recognitionRef.current) {
       setIsListening(false);
       const activeRecognition = recognitionRef.current;
@@ -110,9 +109,22 @@ export const NoteInputArea: React.FC<NoteInputAreaProps> = ({
         }
       }
     }
-    onResetWorkspace();
-    requestAnimationFrame(() => {
-      textareaRef.current?.focus();
+  };
+
+  const handleSelectPreset = (preset: SamplePreset) => {
+    setDropdownOpen(false);
+    onSelectSample(preset.content, () => {
+      stopActiveVoice();
+      setSelectedPresetId(preset.id);
+    });
+  };
+
+  const handleClear = () => {
+    onResetWorkspace(() => {
+      stopActiveVoice();
+      requestAnimationFrame(() => {
+        textareaRef.current?.focus();
+      });
     });
   };
 
@@ -167,7 +179,7 @@ export const NoteInputArea: React.FC<NoteInputAreaProps> = ({
     if (isLoading || !aiEnabled) return;
     const file = e.dataTransfer.files?.[0];
     if (file) {
-      handleImageFile(file);
+      onConfirmResultReset(() => handleImageFile(file));
     }
   };
 
@@ -180,34 +192,14 @@ export const NoteInputArea: React.FC<NoteInputAreaProps> = ({
         const file = item.getAsFile();
         if (file) {
           e.preventDefault();
-          handleImageFile(file);
+          onConfirmResultReset(() => handleImageFile(file));
           break;
         }
       }
     }
   };
 
-  const handleToggleVoice = () => {
-    if (!SpeechRecognitionAPI || (isLoading && !isListening)) return;
-
-    if (isListening) {
-      setIsListening(false);
-      const activeRecognition = recognitionRef.current;
-      recognitionRef.current = null;
-      if (activeRecognition) {
-        try {
-          activeRecognition.stop();
-        } catch {
-          try {
-            activeRecognition.abort();
-          } catch {
-            // Ignore cleanup errors
-          }
-        }
-      }
-      return;
-    }
-
+  const startVoiceRecording = () => {
     try {
       const recognition = new SpeechRecognitionAPI();
       recognition.continuous = true;
@@ -247,6 +239,7 @@ export const NoteInputArea: React.FC<NoteInputAreaProps> = ({
       };
 
       recognitionRef.current = recognition;
+      onVoiceStart();
       setValidationError(null);
       recognition.start();
       setIsListening(true);
@@ -255,6 +248,30 @@ export const NoteInputArea: React.FC<NoteInputAreaProps> = ({
       setIsListening(false);
       setValidationError("Failed to start voice recognition.");
     }
+  };
+
+  const handleToggleVoice = () => {
+    if (!SpeechRecognitionAPI || (isLoading && !isListening)) return;
+
+    if (isListening) {
+      setIsListening(false);
+      const activeRecognition = recognitionRef.current;
+      recognitionRef.current = null;
+      if (activeRecognition) {
+        try {
+          activeRecognition.stop();
+        } catch {
+          try {
+            activeRecognition.abort();
+          } catch {
+            // Ignore cleanup errors
+          }
+        }
+      }
+      return;
+    }
+
+    onConfirmResultReset(startVoiceRecording);
   };
 
   const handleChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
@@ -472,7 +489,7 @@ export const NoteInputArea: React.FC<NoteInputAreaProps> = ({
           />
           <button
             type="button"
-            onClick={() => fileInputRef.current?.click()}
+            onClick={() => onConfirmResultReset(() => fileInputRef.current?.click())}
             disabled={isLoading || !aiEnabled}
             className={`flex items-center justify-center space-x-1.5 text-xs font-medium px-3 py-2 sm:py-1.5 min-h-[40px] sm:min-h-0 rounded-lg border transition-colors ${
               !aiEnabled

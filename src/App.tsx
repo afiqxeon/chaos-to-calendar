@@ -5,6 +5,7 @@ import { ActionItemsList } from "./components/ActionItemsList";
 import { CalendarEventsList } from "./components/CalendarEventsList";
 import { AiSettingsModal } from "./components/AiSettingsModal";
 import { JudgeGuideModal } from "./components/JudgeGuideModal";
+import { ConfirmModal, ConfirmModalVariant } from "./components/ConfirmModal";
 import { AiSettings, clearAiSettings, loadAiSettings, saveAiSettings } from "./lib/aiSettings";
 import { buildInteractiveDemoScenario, DEMO_NOTES } from "./lib/demoScenario";
 import { ActionTask, CalendarEvent } from "./types";
@@ -29,6 +30,13 @@ export const App: React.FC = () => {
   const [byokSettings, setByokSettings] = useState<AiSettings | null>(() => loadAiSettings());
   const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(false);
   const [isJudgeModalOpen, setIsJudgeModalOpen] = useState<boolean>(false);
+  const [confirmDialog, setConfirmDialog] = useState<{
+    title: string;
+    message: string;
+    confirmLabel: string;
+    variant: ConfirmModalVariant;
+    onConfirm: () => void;
+  } | null>(null);
   const aiEnabled = Boolean(byokSettings?.apiKey?.trim()) || serverAiEnabled;
   const [fallbackReason, setFallbackReason] = useState<FallbackReason | null>(null);
   const [serverErrorRetryable, setServerErrorRetryable] = useState<boolean>(true);
@@ -39,6 +47,9 @@ export const App: React.FC = () => {
   const [resolvedEventIds, setResolvedEventIds] = useState<Set<string>>(() => new Set());
   const [isInteractiveDemo, setIsInteractiveDemo] = useState<boolean>(false);
   const isDemoUnmodified = isInteractiveDemo && notes === DEMO_NOTES && !imageBase64;
+  const hasResults =
+    hasProcessed || tasks.length > 0 || events.length > 0 || existingEvents.length > 0;
+  const hasWorkspaceData = Boolean(notes.trim() || imageBase64 || hasResults);
 
   useEffect(() => {
     let active = true;
@@ -110,6 +121,82 @@ export const App: React.FC = () => {
     });
   };
 
+  const clearProcessingResults = () => {
+    setTasks([]);
+    setEvents([]);
+    setExistingEvents([]);
+    setResolvedEventIds(new Set());
+    setPiiMaskedCount(0);
+    setHasProcessed(false);
+    setIsInteractiveDemo(false);
+    setSource(null);
+    setProvider(null);
+    setValidationError(null);
+    setServerError(null);
+    setServerErrorRetryable(true);
+    setFallbackReason(null);
+    setIsLoading(false);
+  };
+
+  const handleSelectSample = (sampleText: string, onConfirmed?: () => void) => {
+    const execute = () => {
+      onConfirmed?.();
+      setImageBase64(null);
+      setImageMimeType(null);
+      clearProcessingResults();
+      setNotes(sampleText);
+    };
+
+    if (!hasWorkspaceData) {
+      execute();
+      return;
+    }
+
+    setConfirmDialog({
+      title: "Replace current workspace?",
+      message: "Loading this sample will overwrite your current notes and clear existing results.",
+      confirmLabel: "Replace",
+      variant: "warning",
+      onConfirm: execute
+    });
+  };
+
+  const confirmBeforeResultReset = (action: () => void) => {
+    if (!hasResults) {
+      action();
+      return;
+    }
+
+    setConfirmDialog({
+      title: "Clear previous results?",
+      message: "Starting a new image or voice input will reset your current extracted tasks and events.",
+      confirmLabel: "Continue",
+      variant: "primary",
+      onConfirm: action
+    });
+  };
+
+  const handleImageChange = (
+    b64: string | null,
+    mime: "image/png" | "image/jpeg" | "image/webp" | null
+  ) => {
+    if (b64) {
+      if (isInteractiveDemo && notes === DEMO_NOTES) {
+        setNotes("");
+      }
+      clearProcessingResults();
+    }
+    setImageBase64(b64);
+    setImageMimeType(mime);
+  };
+
+  const handleVoiceStart = () => {
+    if (isInteractiveDemo && notes === DEMO_NOTES) {
+      setNotes("");
+    }
+    clearProcessingResults();
+  };
+
   const handleToggleTask = (id: string) => {
     setTasks(prev =>
       prev.map(task => (task.id === id ? { ...task, completed: !task.completed } : task))
@@ -134,7 +221,7 @@ export const App: React.FC = () => {
     );
   };
 
-  const handleTryDemo = () => {
+  const executeTryDemo = () => {
     const demo = buildInteractiveDemoScenario();
     setNotes(demo.notes);
     setImageBase64(null);
@@ -153,24 +240,42 @@ export const App: React.FC = () => {
     setHasProcessed(true);
   };
 
-  const handleResetWorkspace = () => {
-    setNotes("");
-    setImageBase64(null);
-    setImageMimeType(null);
-    setTasks([]);
-    setEvents([]);
-    setExistingEvents([]);
-    setResolvedEventIds(new Set());
-    setPiiMaskedCount(0);
-    setHasProcessed(false);
-    setIsInteractiveDemo(false);
-    setSource(null);
-    setProvider(null);
-    setValidationError(null);
-    setServerError(null);
-    setServerErrorRetryable(true);
-    setFallbackReason(null);
-    setIsLoading(false);
+  const handleTryDemo = () => {
+    if (!hasWorkspaceData) {
+      executeTryDemo();
+      return;
+    }
+
+    setConfirmDialog({
+      title: "Replace current workspace?",
+      message: "Loading the 30s demo will overwrite your current notes and clear existing results.",
+      confirmLabel: "Replace",
+      variant: "warning",
+      onConfirm: executeTryDemo
+    });
+  };
+
+  const handleResetWorkspace = (onConfirmed?: () => void) => {
+    const execute = () => {
+      onConfirmed?.();
+      setNotes("");
+      setImageBase64(null);
+      setImageMimeType(null);
+      clearProcessingResults();
+    };
+
+    if (!hasWorkspaceData) {
+      execute();
+      return;
+    }
+
+    setConfirmDialog({
+      title: "Clear workspace?",
+      message: "This will erase your current notes, attached image, and generated tasks and events.",
+      confirmLabel: "Clear All",
+      variant: "danger",
+      onConfirm: execute
+    });
   };
 
   const handleProcessNotes = async () => {
@@ -273,6 +378,20 @@ export const App: React.FC = () => {
         onStartDemo={handleTryDemo}
       />
 
+      <ConfirmModal
+        isOpen={Boolean(confirmDialog)}
+        title={confirmDialog?.title || ""}
+        message={confirmDialog?.message || ""}
+        confirmLabel={confirmDialog?.confirmLabel || "Confirm"}
+        variant={confirmDialog?.variant || "primary"}
+        onConfirm={() => {
+          const action = confirmDialog?.onConfirm;
+          setConfirmDialog(null);
+          action?.();
+        }}
+        onCancel={() => setConfirmDialog(null)}
+      />
+
       <AiSettingsModal
         isOpen={isSettingsOpen}
         onClose={() => setIsSettingsOpen(false)}
@@ -307,14 +426,14 @@ export const App: React.FC = () => {
           appMode={appMode}
           imageBase64={imageBase64}
           imageMimeType={imageMimeType}
-          onImageChange={(b64, mime) => {
-            setImageBase64(b64);
-            setImageMimeType(mime);
-          }}
+          onImageChange={handleImageChange}
           onProcess={handleProcessNotes}
           onTryDemo={handleTryDemo}
           onResetWorkspace={handleResetWorkspace}
-          hasResults={hasProcessed || tasks.length > 0 || events.length > 0 || existingEvents.length > 0}
+          onSelectSample={handleSelectSample}
+          onVoiceStart={handleVoiceStart}
+          onConfirmResultReset={confirmBeforeResultReset}
+          hasResults={hasResults}
           isDemoUnmodified={isDemoUnmodified}
           isLoading={isLoading}
           validationError={validationError}

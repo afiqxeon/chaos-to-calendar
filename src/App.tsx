@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { Header } from "./components/Header";
 import { NoteInputArea } from "./components/NoteInputArea";
 import { ActionItemsList } from "./components/ActionItemsList";
@@ -6,7 +6,9 @@ import { CalendarEventsList } from "./components/CalendarEventsList";
 import { ActionTask, CalendarEvent } from "./types";
 import { scrubPii, restorePii } from "./utils/privacy";
 import { ParsedEvent, parseExistingIcs, detectConflicts, findNextFreeSlot } from "./utils/conflict";
-import { AlertCircle, CheckCircle2 } from "lucide-react";
+import { AlertCircle, AlertTriangle, CheckCircle2, RefreshCw } from "lucide-react";
+
+type FallbackReason = "OVERLOADED" | "RATE_LIMIT" | "TIMEOUT" | "AUTH_ERROR" | "ERROR";
 
 export const App: React.FC = () => {
   const [notes, setNotes] = useState<string>("");
@@ -17,10 +19,44 @@ export const App: React.FC = () => {
   const [serverError, setServerError] = useState<string | null>(null);
   const [hasProcessed, setHasProcessed] = useState<boolean>(false);
   const [source, setSource] = useState<"llm" | "parser" | null>(null);
+  const [provider, setProvider] = useState<"gemini" | "openai" | "anthropic" | null>(null);
+  const [aiEnabled, setAiEnabled] = useState<boolean>(false);
+  const [fallbackReason, setFallbackReason] = useState<FallbackReason | null>(null);
+  const [serverErrorRetryable, setServerErrorRetryable] = useState<boolean>(true);
   const [imageBase64, setImageBase64] = useState<string | null>(null);
   const [imageMimeType, setImageMimeType] = useState<"image/png" | "image/jpeg" | "image/webp" | null>(null);
   const [piiMaskedCount, setPiiMaskedCount] = useState<number>(0);
   const [existingEvents, setExistingEvents] = useState<ParsedEvent[]>([]);
+
+  useEffect(() => {
+    let active = true;
+    const checkHealth = async () => {
+      try {
+        let res = await fetch("/api/health");
+        if (!res.ok) {
+          res = await fetch("http://127.0.0.1:3001/api/health");
+        }
+        if (res.ok && active) {
+          const data = await res.json();
+          setAiEnabled(Boolean(data.aiEnabled));
+        }
+      } catch {
+        try {
+          const res = await fetch("http://127.0.0.1:3001/api/health");
+          if (res.ok && active) {
+            const data = await res.json();
+            setAiEnabled(Boolean(data.aiEnabled));
+          }
+        } catch {
+          if (active) setAiEnabled(false);
+        }
+      }
+    };
+    checkHealth();
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const conflicts = useMemo(
     () => detectConflicts(events, existingEvents),
@@ -72,6 +108,8 @@ export const App: React.FC = () => {
 
     setValidationError(null);
     setServerError(null);
+    setServerErrorRetryable(true);
+    setFallbackReason(null);
     setIsLoading(true);
 
     try {
@@ -110,6 +148,7 @@ export const App: React.FC = () => {
 
       if (!res.ok) {
         const errorData = await res.json().catch(() => ({}));
+        setServerErrorRetryable(typeof errorData.retryable === "boolean" ? errorData.retryable : true);
         throw new Error(errorData.error || `HTTP error ${res.status}`);
       }
 
@@ -120,6 +159,8 @@ export const App: React.FC = () => {
       setEvents(restoredEvents);
       setPiiMaskedCount(maskedCount);
       setSource(data.source || null);
+      setProvider(data.provider || null);
+      setFallbackReason(data.fallbackReason || null);
       setHasProcessed(true);
     } catch (err: any) {
       console.error("Processing failed:", err);
@@ -148,6 +189,7 @@ export const App: React.FC = () => {
         <NoteInputArea
           notes={notes}
           setNotes={setNotes}
+          aiEnabled={aiEnabled}
           imageBase64={imageBase64}
           imageMimeType={imageMimeType}
           onImageChange={(b64, mime) => {
@@ -162,17 +204,22 @@ export const App: React.FC = () => {
 
         {/* Server Error Alert */}
         {serverError && (
-          <div className="p-4 rounded-xl bg-rose-500/10 border border-rose-500/20 text-rose-300 text-xs flex items-center justify-between">
+          <div className="p-4 rounded-xl bg-rose-500/10 border border-rose-500/20 text-rose-300 text-xs flex items-center justify-between gap-3">
             <div className="flex items-center space-x-2">
               <AlertCircle className="w-4 h-4 text-rose-400 flex-shrink-0" />
               <span>{serverError}</span>
             </div>
-            <button
-              onClick={handleProcessNotes}
-              className="text-xs font-medium text-rose-300 underline hover:text-rose-100"
-            >
-              Retry
-            </button>
+            {serverErrorRetryable && (
+              <button
+                type="button"
+                onClick={handleProcessNotes}
+                disabled={isLoading}
+                className="inline-flex items-center space-x-1.5 text-xs font-medium px-2.5 py-1 rounded-md bg-rose-500/20 hover:bg-rose-500/30 text-rose-200 border border-rose-400/30 transition-colors cursor-pointer flex-shrink-0"
+              >
+                <RefreshCw className="w-3 h-3" />
+                <span>Retry AI</span>
+              </button>
+            )}
           </div>
         )}
 
@@ -196,7 +243,17 @@ export const App: React.FC = () => {
                         source === "llm" ? "bg-emerald-400" : "bg-amber-400"
                       }`}
                     />
-                    <span>{source === "llm" ? "AI Mode" : "Offline Rule Mode"}</span>
+                    <span>
+                      {source === "llm"
+                        ? provider === "gemini"
+                          ? "AI Mode (Gemini)"
+                          : provider === "openai"
+                          ? "AI Mode (OpenAI)"
+                          : provider === "anthropic"
+                          ? "AI Mode (Claude)"
+                          : "AI Mode"
+                        : "Offline Rule Mode"}
+                    </span>
                   </span>
                 )}
                 {piiMaskedCount > 0 && (
@@ -209,6 +266,36 @@ export const App: React.FC = () => {
                 Extracted {tasks.length} {tasks.length === 1 ? "task" : "tasks"} & {events.length} {events.length === 1 ? "event" : "events"}
               </span>
             </div>
+
+            {source === "parser" && fallbackReason && (
+              <div className="flex items-center justify-between gap-3 px-3.5 py-2 rounded-lg bg-amber-500/10 border border-amber-500/30 text-amber-300 text-xs">
+                <div className="flex items-center space-x-2">
+                  <AlertTriangle className="w-4 h-4 text-amber-400 flex-shrink-0" />
+                  <span>
+                    {fallbackReason === "OVERLOADED"
+                      ? "AI sedang sibuk (503). Hasil di bawah sementara diproses pakai Offline Mode."
+                      : fallbackReason === "RATE_LIMIT"
+                      ? "Batas kuota AI sementara tercapai (429). Dialihkan ke Offline Mode — coba lagi sebentar lagi."
+                      : fallbackReason === "TIMEOUT"
+                      ? "Respons AI terlalu lama. Dialihkan ke Offline Mode agar Anda tidak menunggu."
+                      : fallbackReason === "AUTH_ERROR"
+                      ? "API key AI ditolak (401/403). Periksa konfigurasi .env Anda."
+                      : "Layanan AI mengalami gangguan. Hasil di bawah sementara diproses pakai Offline Mode."}
+                  </span>
+                </div>
+                {fallbackReason !== "AUTH_ERROR" && (
+                  <button
+                    type="button"
+                    onClick={handleProcessNotes}
+                    disabled={isLoading}
+                    className="inline-flex items-center space-x-1.5 text-[11px] font-medium px-2.5 py-1 rounded-md bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-400/40 transition-colors cursor-pointer flex-shrink-0"
+                  >
+                    <RefreshCw className="w-3 h-3" />
+                    <span>Retry AI</span>
+                  </button>
+                )}
+              </div>
+            )}
 
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 min-h-[380px]">
               <ActionItemsList tasks={tasks} onToggleTask={handleToggleTask} />

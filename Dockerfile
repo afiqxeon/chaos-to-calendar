@@ -27,6 +27,7 @@ RUN bun install --production --frozen-lockfile
 COPY --from=builder /app/dist ./dist
 COPY server.ts ./
 COPY src/types.ts ./src/types.ts
+COPY src/server ./src/server
 
 USER bun
 EXPOSE 3001

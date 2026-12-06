@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { join, normalize } from "node:path";
 import { ActionTask, CalendarEvent, ExtractionResponseSchema } from "./src/types";
+import { LlmFailureReason, LlmProviderError, LlmProviderName, resolveLlmAdapter } from "./src/server/llm-adapters";
 
 const PORT = Number(process.env.PORT) || 3001;
 const DIST_DIR = join(process.cwd(), "dist");
@@ -345,9 +346,18 @@ const server = Bun.serve({
       return new Response(null, { headers: corsHeaders });
     }
 
-    // Health check
+    // Health check with active AI capability status
     if (url.pathname === "/api/health") {
-      return Response.json({ status: "ok", port: PORT }, { headers: corsHeaders });
+      const activeAdapter = resolveLlmAdapter();
+      return Response.json(
+        {
+          status: "ok",
+          port: PORT,
+          aiEnabled: Boolean(activeAdapter),
+          provider: activeAdapter?.provider ?? null
+        },
+        { headers: corsHeaders }
+      );
     }
 
     // Main notes processing endpoint
@@ -398,9 +408,8 @@ const server = Bun.serve({
           );
         }
 
-        const apiKey = body.apiKey || process.env.ANTHROPIC_AUTH_TOKEN || "";
-        const baseUrl = process.env.ANTHROPIC_BASE_URL || "https://api.anthropic.com";
-        const hasActiveApiKey = Boolean(apiKey && !apiKey.includes("inactive"));
+        const llmAdapter = resolveLlmAdapter(body.apiKey);
+        const hasActiveApiKey = Boolean(llmAdapter);
 
         if (hasImage && !hasActiveApiKey && !notes) {
           return Response.json(
@@ -411,9 +420,12 @@ const server = Bun.serve({
 
         let extractionResult: { tasks: ActionTask[]; events: CalendarEvent[] } | null = null;
         let source: "llm" | "parser" = "parser";
+        let provider: LlmProviderName | undefined;
+        let fallbackReason: LlmFailureReason | undefined;
+        let failedProvider: LlmProviderName | undefined;
 
-        // Attempt LLM Extraction if API key is provided
-        if (hasActiveApiKey) {
+        // Attempt LLM Extraction if a provider adapter is configured
+        if (llmAdapter) {
           try {
             const systemPrompt = `You are Chaos-to-Calendar, an expert task extractor and calendar normalizer.
 You extract action items with priorities and normalize dates/times relative to the given reference anchor timestamp.
@@ -455,56 +467,65 @@ OUTPUT FORMAT: Respond ONLY with a valid JSON object matching this schema with N
   ]
 }`;
 
-              const userContent = hasImage
-                ? [
-                    {
-                      type: "image",
-                      source: {
-                        type: "base64",
-                        media_type: imageMimeType as AllowedImageMimeType,
-                        data: cleanImageBase64
-                      }
-                    },
-                    {
-                      type: "text",
-                      text: notes
-                        ? `Extract all action items, tasks, and calendar schedules/events from this whiteboard photo or chat screenshot, and combine them with the following notes:\n\n${notes}`
-                        : "Extract all action items, tasks, and calendar schedules/events visible in this whiteboard photo or chat screenshot."
-                    }
-                  ]
-                : notes;
-
-              const response = await fetch(`${baseUrl}/v1/messages`, {
-              method: "POST",
-              signal: AbortSignal.timeout(18000),
-              headers: {
-                "Content-Type": "application/json",
-                "x-api-key": apiKey,
-                "Authorization": `Bearer ${apiKey}`,
-                "anthropic-version": "2023-06-01"
-              },
-              body: JSON.stringify({
-                model: "claude-3-5-sonnet-20241022",
-                max_tokens: 1500,
-                system: systemPrompt,
-                messages: [{ role: "user", content: userContent }]
-              })
+            const text = await llmAdapter.generateJson({
+              systemPrompt,
+              notes,
+              imageBase64: hasImage ? cleanImageBase64 : undefined,
+              imageMimeType: hasImage ? (imageMimeType as AllowedImageMimeType) : undefined
             });
-
-            if (response.ok) {
-              const data = await response.json();
-              const text = data.content?.[0]?.text || "";
-              const cleanJson = text.replace(/```json\n?|\n?```/g, "").trim();
-              const parsed = JSON.parse(cleanJson);
-              const validated = ExtractionResponseSchema.safeParse(parsed);
-              if (validated.success) {
-                extractionResult = validated.data;
-                source = "llm";
-              }
+            const cleanJson = text.replace(/```json\n?|\n?```/g, "").trim();
+            const parsed = JSON.parse(cleanJson);
+            const validated = ExtractionResponseSchema.safeParse(parsed);
+            if (validated.success) {
+              extractionResult = validated.data;
+              source = "llm";
+              provider = llmAdapter.provider;
+            } else {
+              fallbackReason = "ERROR";
+              failedProvider = llmAdapter.provider;
             }
           } catch (err) {
-            console.warn("LLM extraction failed or timed out, falling back to deterministic parser:", err);
+            if (err instanceof LlmProviderError) {
+              fallbackReason = err.reason;
+              failedProvider = err.provider;
+            } else {
+              fallbackReason = "ERROR";
+              failedProvider = llmAdapter.provider;
+            }
+            console.warn(`LLM extraction (${llmAdapter.provider}) failed (${fallbackReason}), checking fallback:`, err);
+
+            // Image-only requests cannot be processed by the text-only local rule engine
+            if (hasImage && !hasValidNotes) {
+              const status =
+                err instanceof LlmProviderError && err.status ? err.status : 502;
+              const retryable =
+                err instanceof LlmProviderError ? err.retryable : true;
+              return Response.json(
+                {
+                  error:
+                    err instanceof Error
+                      ? err.message
+                      : "AI image extraction failed.",
+                  fallbackReason,
+                  retryable,
+                  failedProvider
+                },
+                { status, headers: corsHeaders }
+              );
+            }
           }
+        }
+
+        if (!extractionResult && hasImage && !hasValidNotes) {
+          return Response.json(
+            {
+              error: "AI returned invalid structured data for image.",
+              fallbackReason: fallbackReason || "ERROR",
+              retryable: true,
+              failedProvider: failedProvider || llmAdapter?.provider
+            },
+            { status: 502, headers: corsHeaders }
+          );
         }
 
         // If LLM was not used or failed validation, use the deterministic rule engine
@@ -526,6 +547,8 @@ OUTPUT FORMAT: Respond ONLY with a valid JSON object matching this schema with N
           tasks: finalValidation.data.tasks,
           events: finalValidation.data.events,
           source,
+          ...(provider ? { provider } : {}),
+          ...(source === "parser" && fallbackReason ? { fallbackReason, failedProvider } : {}),
           anchorTimestamp
         }, { headers: corsHeaders });
 

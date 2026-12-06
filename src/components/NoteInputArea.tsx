@@ -10,6 +10,7 @@ const MAX_IMAGE_SIZE_BYTES = 4 * 1024 * 1024; // 4MB
 interface NoteInputAreaProps {
   notes: string;
   setNotes: React.Dispatch<React.SetStateAction<string>>;
+  aiEnabled: boolean;
   imageBase64: string | null;
   imageMimeType: SupportedImageMimeType | null;
   onImageChange: (base64: string | null, mimeType: SupportedImageMimeType | null) => void;
@@ -22,6 +23,7 @@ interface NoteInputAreaProps {
 export const NoteInputArea: React.FC<NoteInputAreaProps> = ({
   notes,
   setNotes,
+  aiEnabled,
   imageBase64,
   imageMimeType,
   onImageChange,
@@ -121,7 +123,7 @@ export const NoteInputArea: React.FC<NoteInputAreaProps> = ({
 
   const handleDragOver = (e: React.DragEvent<HTMLDivElement>) => {
     e.preventDefault();
-    if (!isLoading) setIsDragging(true);
+    if (!isLoading && aiEnabled) setIsDragging(true);
   };
 
   const handleDragLeave = (e: React.DragEvent<HTMLDivElement>) => {
@@ -132,7 +134,7 @@ export const NoteInputArea: React.FC<NoteInputAreaProps> = ({
   const handleDrop = (e: React.DragEvent<HTMLDivElement>) => {
     e.preventDefault();
     setIsDragging(false);
-    if (isLoading) return;
+    if (isLoading || !aiEnabled) return;
     const file = e.dataTransfer.files?.[0];
     if (file) {
       handleImageFile(file);
@@ -140,6 +142,7 @@ export const NoteInputArea: React.FC<NoteInputAreaProps> = ({
   };
 
   const handlePaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    if (!aiEnabled) return;
     const items = e.clipboardData?.items;
     if (!items) return;
     for (const item of Array.from(items)) {
@@ -406,11 +409,19 @@ export const NoteInputArea: React.FC<NoteInputAreaProps> = ({
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
-            disabled={isLoading}
-            className="flex items-center space-x-1.5 text-xs font-medium text-zinc-300 hover:text-zinc-100 bg-zinc-800/70 hover:bg-zinc-800 border border-zinc-700/80 px-3 py-1.5 rounded-lg transition-colors cursor-pointer disabled:opacity-50"
-            title="Upload whiteboard photo or chat screenshot (PNG, JPEG, WEBP, max 4MB)"
+            disabled={isLoading || !aiEnabled}
+            className={`flex items-center space-x-1.5 text-xs font-medium px-3 py-1.5 rounded-lg border transition-colors ${
+              !aiEnabled
+                ? "bg-zinc-900/60 text-zinc-500 border-zinc-800 cursor-not-allowed opacity-60"
+                : "text-zinc-300 hover:text-zinc-100 bg-zinc-800/70 hover:bg-zinc-800 border-zinc-700/80 cursor-pointer disabled:opacity-50"
+            }`}
+            title={
+              !aiEnabled
+                ? "Attach Image requires AI Mode (set API key in .env)"
+                : "Upload whiteboard photo or chat screenshot (PNG, JPEG, WEBP, max 4MB)"
+            }
           >
-            <ImagePlus className="w-3.5 h-3.5 text-cyan-400" />
+            <ImagePlus className={`w-3.5 h-3.5 ${!aiEnabled ? "text-zinc-500" : "text-cyan-400"}`} />
             <span>Attach Image</span>
           </button>
 

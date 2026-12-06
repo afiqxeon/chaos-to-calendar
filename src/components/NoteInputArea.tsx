@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from "react";
-import { Sparkles, FileText, ArrowRight, AlertCircle, ChevronDown, Check, MessageSquare, Terminal, Mic, MicOff, Square, ImagePlus, X } from "lucide-react";
+import { Sparkles, FileText, ArrowRight, AlertCircle, ChevronDown, Check, MessageSquare, Terminal, Mic, MicOff, Square, ImagePlus, X, Zap, RotateCcw } from "lucide-react";
 import { SAMPLE_PRESETS, SamplePreset } from "../utils/samples";
 
 export type SupportedImageMimeType = "image/png" | "image/jpeg" | "image/webp";
@@ -16,6 +16,10 @@ interface NoteInputAreaProps {
   imageMimeType: SupportedImageMimeType | null;
   onImageChange: (base64: string | null, mimeType: SupportedImageMimeType | null) => void;
   onProcess: () => void;
+  onTryDemo: () => void;
+  onResetWorkspace: () => void;
+  hasResults: boolean;
+  isDemoUnmodified?: boolean;
   isLoading: boolean;
   validationError: string | null;
   setValidationError: (err: string | null) => void;
@@ -30,6 +34,10 @@ export const NoteInputArea: React.FC<NoteInputAreaProps> = ({
   imageMimeType,
   onImageChange,
   onProcess,
+  onTryDemo,
+  onResetWorkspace,
+  hasResults,
+  isDemoUnmodified = false,
   isLoading,
   validationError,
   setValidationError
@@ -40,7 +48,10 @@ export const NoteInputArea: React.FC<NoteInputAreaProps> = ({
   const [isListening, setIsListening] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
   const recognitionRef = useRef<any>(null);
+
+  const hasWorkspaceData = Boolean(notes.trim() || imageBase64 || hasResults);
 
   const SpeechRecognitionAPI =
     typeof window !== "undefined"
@@ -83,9 +94,26 @@ export const NoteInputArea: React.FC<NoteInputAreaProps> = ({
   };
 
   const handleClear = () => {
-    setNotes("");
-    onImageChange(null, null);
-    setValidationError(null);
+    if (isListening || recognitionRef.current) {
+      setIsListening(false);
+      const activeRecognition = recognitionRef.current;
+      recognitionRef.current = null;
+      if (activeRecognition) {
+        try {
+          activeRecognition.stop();
+        } catch {
+          try {
+            activeRecognition.abort();
+          } catch {
+            // Ignore cleanup errors
+          }
+        }
+      }
+    }
+    onResetWorkspace();
+    requestAnimationFrame(() => {
+      textareaRef.current?.focus();
+    });
   };
 
   const handleImageFile = (file: File) => {
@@ -259,17 +287,30 @@ export const NoteInputArea: React.FC<NoteInputAreaProps> = ({
           </span>
         </div>
 
-        <div className="flex items-center space-x-2 relative" ref={dropdownRef}>
-          {(notes || imageBase64) && (
+        <div className="flex flex-wrap items-center gap-2 relative" ref={dropdownRef}>
+          {hasWorkspaceData && (
             <button
               type="button"
               onClick={handleClear}
               disabled={isLoading}
-              className="text-xs text-zinc-400 hover:text-zinc-200 px-2.5 py-1.5 rounded-md hover:bg-zinc-800/60 transition-colors"
+              className="inline-flex items-center space-x-1 text-xs text-zinc-400 hover:text-rose-300 px-2.5 py-1.5 rounded-md hover:bg-rose-500/10 border border-transparent hover:border-rose-500/25 transition-colors cursor-pointer"
+              title="Reset entire workspace (notes, image, results, and conflict state)"
             >
-              Clear
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>Clear All</span>
             </button>
           )}
+
+          <button
+            type="button"
+            onClick={onTryDemo}
+            disabled={isLoading}
+            className="flex items-center space-x-1.5 text-xs font-semibold text-cyan-300 hover:text-cyan-200 bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/35 px-3 py-1.5 rounded-lg transition-all cursor-pointer shadow-sm active:scale-[0.99]"
+            title="Instant 0ms interactive demo with PII masking & schedule conflict"
+          >
+            <Zap className="w-3.5 h-3.5 text-cyan-400" />
+            <span>Try 30s Demo</span>
+          </button>
 
           {/* Scenario Selector Dropdown Trigger */}
           <div className="relative">
@@ -350,6 +391,7 @@ export const NoteInputArea: React.FC<NoteInputAreaProps> = ({
         onDrop={handleDrop}
       >
         <textarea
+          ref={textareaRef}
           value={notes}
           onChange={handleChange}
           onPaste={handlePaste}
@@ -462,9 +504,14 @@ export const NoteInputArea: React.FC<NoteInputAreaProps> = ({
         <button
           type="button"
           onClick={onProcess}
-          disabled={isLoading || (!notes.trim() && !imageBase64)}
+          disabled={isLoading || isDemoUnmodified || (!notes.trim() && !imageBase64)}
+          title={
+            isDemoUnmodified
+              ? "Edit the notes above or click Clear All to run live processing."
+              : undefined
+          }
           className={`flex items-center justify-center space-x-2 px-5 py-2.5 rounded-lg text-sm font-medium transition-all shadow-lg ${
-            isLoading || (!notes.trim() && !imageBase64)
+            isLoading || isDemoUnmodified || (!notes.trim() && !imageBase64)
               ? "bg-zinc-800 text-zinc-400 cursor-not-allowed border border-zinc-700"
               : "bg-emerald-600 hover:bg-emerald-500 text-white shadow-emerald-600/20 hover:shadow-emerald-500/30 cursor-pointer active:scale-[0.99]"
           }`}
@@ -473,6 +520,10 @@ export const NoteInputArea: React.FC<NoteInputAreaProps> = ({
             <>
               <div className="w-4 h-4 border-2 border-zinc-400 border-t-transparent rounded-full animate-spin" />
               <span>Analyzing & extracting...</span>
+            </>
+          ) : isDemoUnmodified ? (
+            <>
+              <span>Demo Loaded ✓</span>
             </>
           ) : (
             <>

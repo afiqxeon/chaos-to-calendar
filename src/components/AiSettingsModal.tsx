@@ -41,7 +41,7 @@ export const AiSettingsModal: React.FC<AiSettingsModalProps> = ({
   const handleTestConnection = async () => {
     const trimmedKey = apiKey.trim();
     if (!trimmedKey) {
-      setTestStatus({ ok: false, message: "Masukkan API key terlebih dahulu." });
+      setTestStatus({ ok: false, message: "Please enter an API key first." });
       return;
     }
 
@@ -81,18 +81,18 @@ export const AiSettingsModal: React.FC<AiSettingsModalProps> = ({
       if (res.ok && data.ok) {
         setTestStatus({
           ok: true,
-          message: `Koneksi berhasil (${data.provider} · ${data.model}).`
+          message: `Connection successful (${data.provider} · ${data.model}).`
         });
       } else {
         setTestStatus({
           ok: false,
-          message: data.error || `Gagal terhubung (${res.status}).`
+          message: data.error || `Connection failed (${res.status}).`
         });
       }
     } catch {
       setTestStatus({
         ok: false,
-        message: "Tidak dapat menghubungi server lokal untuk test connection."
+        message: "Unable to reach the local server to test connection."
       });
     } finally {
       setIsTesting(false);
@@ -103,7 +103,7 @@ export const AiSettingsModal: React.FC<AiSettingsModalProps> = ({
     e.preventDefault();
     const trimmedKey = apiKey.trim();
     if (!trimmedKey) {
-      setTestStatus({ ok: false, message: "API key tidak boleh kosong saat menyimpan." });
+      setTestStatus({ ok: false, message: "API key cannot be empty when saving." });
       return;
     }
     onSave({
@@ -149,8 +149,8 @@ export const AiSettingsModal: React.FC<AiSettingsModalProps> = ({
             }`}
           >
             {appMode === "demo"
-              ? "Demo Mode: Server AI aktif secara default. Anda tetap bisa mengisi API key sendiri untuk override."
-              : "Production Mode: Masukkan API key Anda sendiri (BYOK) untuk mengaktifkan AI Mode & Attach Image."}
+              ? "Demo Mode: Server AI is enabled by default. You can still add your own API key to override."
+              : "Production Mode: Enter your own API key (BYOK) to enable AI Mode & Attach Image."}
           </div>
 
           <div className="space-y-1.5">
@@ -208,7 +208,7 @@ export const AiSettingsModal: React.FC<AiSettingsModalProps> = ({
           </div>
 
           <div className="space-y-1.5">
-            <label className="block text-xs font-medium text-zinc-300">Model (Opsional)</label>
+            <label className="block text-xs font-medium text-zinc-300">Model (Optional)</label>
             <input
               type="text"
               value={model}
@@ -221,7 +221,7 @@ export const AiSettingsModal: React.FC<AiSettingsModalProps> = ({
           <div className="flex items-start space-x-2 p-2.5 rounded-lg bg-zinc-950/70 border border-zinc-800/80 text-[11px] text-zinc-400">
             <Shield className="w-3.5 h-3.5 text-emerald-400 flex-shrink-0 mt-0.5" />
             <span>
-              API key disimpan lokal di browser Anda (localStorage) dan tidak pernah disimpan di server.
+              API keys are stored locally in your browser (localStorage) and are never saved on the server.
             </span>
           </div>
 

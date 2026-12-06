@@ -1,28 +1,92 @@
 import React, { useRef, useState } from "react";
-import { Calendar, Download, Clock, MapPin, CalendarDays, AlertTriangle, CalendarCheck2, X, ArrowRightCircle } from "lucide-react";
+import { Calendar, Download, Clock, MapPin, CalendarDays, AlertTriangle, CalendarCheck2, X, ArrowRightCircle, Pencil, Check } from "lucide-react";
 import { CalendarEvent } from "../types";
 import { downloadIcs } from "../utils/ics";
-import { ConflictInfo } from "../utils/conflict";
+import { ConflictInfo, ParsedEvent } from "../utils/conflict";
+import { ConflictMiniTimeline } from "./ConflictMiniTimeline";
 
 interface CalendarEventsListProps {
   events: CalendarEvent[];
+  existingEvents: ParsedEvent[];
   existingEventsCount: number;
+  resolvedEventIds: Set<string>;
   conflicts: Record<string, ConflictInfo[]>;
   onUploadExistingIcs: (icsText: string) => void;
   onClearExistingIcs: () => void;
   onMoveToNextFreeSlot: (eventId: string) => void;
+  onUpdateEvent: (
+    eventId: string,
+    updates: { title: string; startIso: string; endIso: string; durationMinutes: number }
+  ) => void;
+}
+
+const DURATION_OPTIONS = [15, 30, 60, 90] as const;
+
+function toLocalTimeInputValue(iso: string): string {
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return "09:00";
+  const hh = d.getHours().toString().padStart(2, "0");
+  const mm = d.getMinutes().toString().padStart(2, "0");
+  return `${hh}:${mm}`;
 }
 
 export const CalendarEventsList: React.FC<CalendarEventsListProps> = ({
   events,
+  existingEvents,
   existingEventsCount,
+  resolvedEventIds,
   conflicts,
   onUploadExistingIcs,
   onClearExistingIcs,
-  onMoveToNextFreeSlot
+  onMoveToNextFreeSlot,
+  onUpdateEvent
 }) => {
   const icsInputRef = useRef<HTMLInputElement>(null);
   const [isDraggingIcs, setIsDraggingIcs] = useState(false);
+  const [editingEventId, setEditingEventId] = useState<string | null>(null);
+  const [draftTitle, setDraftTitle] = useState<string>("");
+  const [draftTime, setDraftTime] = useState<string>("09:00");
+  const [draftDuration, setDraftDuration] = useState<number>(30);
+
+  const startEditingEvent = (event: CalendarEvent) => {
+    setEditingEventId(event.id);
+    setDraftTitle(event.title);
+    setDraftTime(toLocalTimeInputValue(event.startIso));
+    setDraftDuration(event.durationMinutes || 30);
+  };
+
+  const applyEventUpdate = (
+    event: CalendarEvent,
+    nextTitle: string,
+    nextTime: string,
+    nextDuration: number
+  ) => {
+    const cleanTitle = nextTitle.trim() || event.title;
+    if (event.isAllDay) {
+      onUpdateEvent(event.id, {
+        title: cleanTitle,
+        startIso: event.startIso,
+        endIso: event.endIso,
+        durationMinutes: event.durationMinutes
+      });
+      return;
+    }
+
+    const baseStart = new Date(event.startIso);
+    const [hhStr, mmStr] = nextTime.split(":");
+    const hh = Number(hhStr);
+    const mm = Number(mmStr);
+    if (!isNaN(baseStart.getTime()) && !isNaN(hh) && !isNaN(mm)) {
+      baseStart.setHours(hh, mm, 0, 0);
+    }
+    const nextEnd = new Date(baseStart.getTime() + nextDuration * 60 * 1000);
+    onUpdateEvent(event.id, {
+      title: cleanTitle,
+      startIso: baseStart.toISOString(),
+      endIso: nextEnd.toISOString(),
+      durationMinutes: nextDuration
+    });
+  };
 
   const handleIcsFile = async (file: File) => {
     const text = await file.text();
@@ -176,6 +240,11 @@ export const CalendarEventsList: React.FC<CalendarEventsListProps> = ({
             const isDeadline = event.type === "deadline" || event.title.startsWith("[Deadline]");
             const eventConflicts = conflicts[event.id] || [];
             const hasConflict = eventConflicts.length > 0;
+            const isEditing = editingEventId === event.id;
+            const showTimeline =
+              !event.isAllDay &&
+              existingEvents.length > 0 &&
+              (hasConflict || resolvedEventIds.has(event.id));
 
             return (
               <div
@@ -189,33 +258,100 @@ export const CalendarEventsList: React.FC<CalendarEventsListProps> = ({
                 }`}
               >
                 <div className="flex items-start justify-between gap-3">
-                  <div className="space-y-1">
-                    <div className="flex items-center space-x-2">
-                      <span className="text-xs font-semibold text-zinc-100">
-                        {event.title}
-                      </span>
-                      {isDeadline && (
-                        <span className="text-[9px] font-mono font-medium px-1.5 py-0.2 rounded bg-rose-500/15 text-rose-400 border border-rose-500/30">
-                          DEADLINE
-                        </span>
-                      )}
-                    </div>
+                  <div className="space-y-1 flex-1 min-w-0">
+                    {isEditing ? (
+                      <div className="space-y-2 p-2.5 rounded-lg bg-zinc-900/90 border border-zinc-700">
+                        <input
+                          type="text"
+                          value={draftTitle}
+                          onChange={e => {
+                            setDraftTitle(e.target.value);
+                            applyEventUpdate(event, e.target.value, draftTime, draftDuration);
+                          }}
+                          placeholder="Event title"
+                          className="w-full bg-zinc-950 border border-zinc-700 focus:border-cyan-500/60 rounded px-2.5 py-1 text-xs text-zinc-100 focus:outline-none"
+                        />
+                        {!event.isAllDay && (
+                          <div className="flex flex-wrap items-center gap-2">
+                            <input
+                              type="time"
+                              value={draftTime}
+                              onChange={e => {
+                                setDraftTime(e.target.value);
+                                applyEventUpdate(event, draftTitle, e.target.value, draftDuration);
+                              }}
+                              className="bg-zinc-950 border border-zinc-700 focus:border-cyan-500/60 rounded px-2 py-1 text-[11px] font-mono text-zinc-100 focus:outline-none"
+                            />
+                            <div className="flex items-center space-x-1">
+                              {DURATION_OPTIONS.map(mins => (
+                                <button
+                                  key={mins}
+                                  type="button"
+                                  onClick={() => {
+                                    setDraftDuration(mins);
+                                    applyEventUpdate(event, draftTitle, draftTime, mins);
+                                  }}
+                                  className={`px-2 py-0.5 rounded text-[10px] font-mono border cursor-pointer transition-colors ${
+                                    draftDuration === mins
+                                      ? "bg-cyan-500/20 text-cyan-300 border-cyan-500/50"
+                                      : "bg-zinc-950 text-zinc-400 border-zinc-800 hover:text-zinc-200"
+                                  }`}
+                                >
+                                  {mins}m
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+                        <div className="flex justify-end">
+                          <button
+                            type="button"
+                            onClick={() => setEditingEventId(null)}
+                            className="inline-flex items-center space-x-1 text-[11px] font-medium px-2.5 py-1 rounded bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/40 cursor-pointer"
+                          >
+                            <Check className="w-3 h-3" />
+                            <span>Done</span>
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <>
+                        <div className="flex items-center space-x-2">
+                          <span
+                            onClick={() => startEditingEvent(event)}
+                            title="Click to edit event"
+                            className="text-xs font-semibold text-zinc-100 cursor-text hover:text-white"
+                          >
+                            {event.title}
+                          </span>
+                          {isDeadline && (
+                            <span className="text-[9px] font-mono font-medium px-1.5 py-0.2 rounded bg-rose-500/15 text-rose-400 border border-rose-500/30">
+                              DEADLINE
+                            </span>
+                          )}
+                        </div>
 
-                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-zinc-400 font-mono">
-                      <span className="flex items-center space-x-1 text-cyan-300/90">
-                        <Calendar className="w-3 h-3" />
-                        <span>{dateStr}</span>
-                      </span>
+                        <div
+                          onClick={() => startEditingEvent(event)}
+                          title="Click to edit start time or duration"
+                          className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-zinc-400 font-mono cursor-pointer hover:text-zinc-300"
+                        >
+                          <span className="flex items-center space-x-1 text-cyan-300/90">
+                            <Calendar className="w-3 h-3" />
+                            <span>{dateStr}</span>
+                          </span>
 
-                      <span className="flex items-center space-x-1 text-zinc-400">
-                        <Clock className="w-3 h-3" />
-                        <span>{timeStr}</span>
-                      </span>
+                          <span className="flex items-center space-x-1 text-zinc-400">
+                            <Clock className="w-3 h-3" />
+                            <span>{timeStr}</span>
+                          </span>
 
-                      <span className="px-1.5 py-0.2 rounded bg-zinc-850 text-zinc-400 text-[10px]">
-                        {event.isAllDay ? "All Day" : `${event.durationMinutes}m`}
-                      </span>
-                    </div>
+                          <span className="px-1.5 py-0.2 rounded bg-zinc-850 text-zinc-400 text-[10px]">
+                            {event.isAllDay ? "All Day" : `${event.durationMinutes}m`}
+                          </span>
+                        </div>
+                      </>
+                    )}
 
                     {event.location && (
                       <div className="flex items-center space-x-1 text-[11px] text-zinc-400 pt-0.5">
@@ -245,17 +381,40 @@ export const CalendarEventsList: React.FC<CalendarEventsListProps> = ({
                         </button>
                       </div>
                     )}
+
+                    {showTimeline && (
+                      <ConflictMiniTimeline
+                        event={event}
+                        existingEvents={existingEvents}
+                        hasConflict={hasConflict}
+                      />
+                    )}
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={() => handleDownloadSingle(event)}
-                    className="flex-shrink-0 flex items-center space-x-1 text-xs font-mono text-zinc-300 hover:text-emerald-300 bg-zinc-900 hover:bg-zinc-850 border border-zinc-700/80 hover:border-emerald-500/40 px-2.5 py-1.5 rounded-md transition-all cursor-pointer shadow-sm"
-                    title="Download this event as .ics"
-                  >
-                    <Download className="w-3 h-3 text-emerald-400" />
-                    <span>.ics</span>
-                  </button>
+                  <div className="flex items-center space-x-1.5 flex-shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => (isEditing ? setEditingEventId(null) : startEditingEvent(event))}
+                      className={`p-1.5 rounded-md border transition-colors cursor-pointer ${
+                        isEditing
+                          ? "bg-cyan-500/20 text-cyan-300 border-cyan-500/40"
+                          : "bg-zinc-900 text-zinc-400 hover:text-zinc-200 border-zinc-700/80"
+                      }`}
+                      title={isEditing ? "Finish editing" : "Edit event title, time, or duration"}
+                    >
+                      <Pencil className="w-3 h-3" />
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => handleDownloadSingle(event)}
+                      className="flex items-center space-x-1 text-xs font-mono text-zinc-300 hover:text-emerald-300 bg-zinc-900 hover:bg-zinc-850 border border-zinc-700/80 hover:border-emerald-500/40 px-2.5 py-1.5 rounded-md transition-all cursor-pointer shadow-sm"
+                      title="Download this event as .ics"
+                    >
+                      <Download className="w-3 h-3 text-emerald-400" />
+                      <span>.ics</span>
+                    </button>
+                  </div>
                 </div>
               </div>
             );

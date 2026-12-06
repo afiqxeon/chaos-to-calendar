@@ -1,12 +1,17 @@
 import React from "react";
-import { Calendar, Settings } from "lucide-react";
+import { Calendar, Settings, Info } from "lucide-react";
 
 interface HeaderProps {
   aiEnabled: boolean;
   onOpenAiSettings: () => void;
+  onOpenJudgeGuide: () => void;
 }
 
-export const Header: React.FC<HeaderProps> = ({ aiEnabled, onOpenAiSettings }) => {
+export const Header: React.FC<HeaderProps> = ({
+  aiEnabled,
+  onOpenAiSettings,
+  onOpenJudgeGuide
+}) => {
   return (
     <header className="border-b border-zinc-800/80 bg-zinc-950/70 backdrop-blur-md sticky top-0 z-40">
       <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
@@ -34,6 +39,16 @@ export const Header: React.FC<HeaderProps> = ({ aiEnabled, onOpenAiSettings }) =
             <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
             <span className="font-mono text-[11px]">Client-side .ICS</span>
           </div>
+
+          <button
+            type="button"
+            onClick={onOpenJudgeGuide}
+            className="flex items-center space-x-1.5 px-2.5 py-1.5 rounded-md bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 hover:border-cyan-500/40 text-xs text-cyan-300 hover:text-cyan-200 transition-colors cursor-pointer"
+            title="30s Walkthrough, Privacy Architecture & Honest Limits"
+          >
+            <Info className="w-3.5 h-3.5 text-cyan-400" />
+            <span className="font-medium text-[11px]">For Judges</span>
+          </button>
 
           <button
             type="button"

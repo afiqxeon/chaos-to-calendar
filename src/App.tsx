@@ -4,11 +4,13 @@ import { NoteInputArea } from "./components/NoteInputArea";
 import { ActionItemsList } from "./components/ActionItemsList";
 import { CalendarEventsList } from "./components/CalendarEventsList";
 import { AiSettingsModal } from "./components/AiSettingsModal";
+import { JudgeGuideModal } from "./components/JudgeGuideModal";
 import { AiSettings, clearAiSettings, loadAiSettings, saveAiSettings } from "./lib/aiSettings";
+import { buildInteractiveDemoScenario, DEMO_NOTES } from "./lib/demoScenario";
 import { ActionTask, CalendarEvent } from "./types";
 import { scrubPii, restorePii } from "./utils/privacy";
 import { ParsedEvent, parseExistingIcs, detectConflicts, findNextFreeSlot } from "./utils/conflict";
-import { AlertCircle, AlertTriangle, CheckCircle2, RefreshCw } from "lucide-react";
+import { AlertCircle, AlertTriangle, CheckCircle2, RefreshCw, Sparkles } from "lucide-react";
 
 type FallbackReason = "OVERLOADED" | "RATE_LIMIT" | "TIMEOUT" | "AUTH_ERROR" | "ERROR";
 
@@ -26,6 +28,7 @@ export const App: React.FC = () => {
   const [appMode, setAppMode] = useState<"demo" | "production">("production");
   const [byokSettings, setByokSettings] = useState<AiSettings | null>(() => loadAiSettings());
   const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(false);
+  const [isJudgeModalOpen, setIsJudgeModalOpen] = useState<boolean>(false);
   const aiEnabled = Boolean(byokSettings?.apiKey?.trim()) || serverAiEnabled;
   const [fallbackReason, setFallbackReason] = useState<FallbackReason | null>(null);
   const [serverErrorRetryable, setServerErrorRetryable] = useState<boolean>(true);
@@ -33,6 +36,9 @@ export const App: React.FC = () => {
   const [imageMimeType, setImageMimeType] = useState<"image/png" | "image/jpeg" | "image/webp" | null>(null);
   const [piiMaskedCount, setPiiMaskedCount] = useState<number>(0);
   const [existingEvents, setExistingEvents] = useState<ParsedEvent[]>([]);
+  const [resolvedEventIds, setResolvedEventIds] = useState<Set<string>>(() => new Set());
+  const [isInteractiveDemo, setIsInteractiveDemo] = useState<boolean>(false);
+  const isDemoUnmodified = isInteractiveDemo && notes === DEMO_NOTES && !imageBase64;
 
   useEffect(() => {
     let active = true;
@@ -97,12 +103,74 @@ export const App: React.FC = () => {
           : evt
       )
     );
+    setResolvedEventIds(prev => {
+      const next = new Set(prev);
+      next.add(eventId);
+      return next;
+    });
   };
 
   const handleToggleTask = (id: string) => {
     setTasks(prev =>
       prev.map(task => (task.id === id ? { ...task, completed: !task.completed } : task))
     );
+  };
+
+  const handleUpdateTask = (
+    id: string,
+    updates: Partial<Pick<ActionTask, "title" | "priority">>
+  ) => {
+    setTasks(prev =>
+      prev.map(task => (task.id === id ? { ...task, ...updates } : task))
+    );
+  };
+
+  const handleUpdateEvent = (
+    eventId: string,
+    updates: { title: string; startIso: string; endIso: string; durationMinutes: number }
+  ) => {
+    setEvents(prev =>
+      prev.map(evt => (evt.id === eventId ? { ...evt, ...updates } : evt))
+    );
+  };
+
+  const handleTryDemo = () => {
+    const demo = buildInteractiveDemoScenario();
+    setNotes(demo.notes);
+    setImageBase64(null);
+    setImageMimeType(null);
+    setTasks(demo.tasks);
+    setEvents(demo.events);
+    setExistingEvents(demo.existingEvents);
+    setResolvedEventIds(new Set());
+    setPiiMaskedCount(demo.piiMaskedCount);
+    setValidationError(null);
+    setServerError(null);
+    setFallbackReason(null);
+    setSource(null);
+    setProvider(null);
+    setIsInteractiveDemo(true);
+    setHasProcessed(true);
+  };
+
+  const handleResetWorkspace = () => {
+    setNotes("");
+    setImageBase64(null);
+    setImageMimeType(null);
+    setTasks([]);
+    setEvents([]);
+    setExistingEvents([]);
+    setResolvedEventIds(new Set());
+    setPiiMaskedCount(0);
+    setHasProcessed(false);
+    setIsInteractiveDemo(false);
+    setSource(null);
+    setProvider(null);
+    setValidationError(null);
+    setServerError(null);
+    setServerErrorRetryable(true);
+    setFallbackReason(null);
+    setIsLoading(false);
   };
 
   const handleProcessNotes = async () => {
@@ -118,6 +186,8 @@ export const App: React.FC = () => {
     setServerError(null);
     setServerErrorRetryable(true);
     setFallbackReason(null);
+    setIsInteractiveDemo(false);
+    setResolvedEventIds(new Set());
     setIsLoading(true);
 
     try {
@@ -194,6 +264,13 @@ export const App: React.FC = () => {
       <Header
         aiEnabled={aiEnabled}
         onOpenAiSettings={() => setIsSettingsOpen(true)}
+        onOpenJudgeGuide={() => setIsJudgeModalOpen(true)}
+      />
+
+      <JudgeGuideModal
+        isOpen={isJudgeModalOpen}
+        onClose={() => setIsJudgeModalOpen(false)}
+        onStartDemo={handleTryDemo}
       />
 
       <AiSettingsModal
@@ -235,6 +312,10 @@ export const App: React.FC = () => {
             setImageMimeType(mime);
           }}
           onProcess={handleProcessNotes}
+          onTryDemo={handleTryDemo}
+          onResetWorkspace={handleResetWorkspace}
+          hasResults={hasProcessed || tasks.length > 0 || events.length > 0 || existingEvents.length > 0}
+          isDemoUnmodified={isDemoUnmodified}
           isLoading={isLoading}
           validationError={validationError}
           setValidationError={setValidationError}
@@ -268,35 +349,46 @@ export const App: React.FC = () => {
               <div className="flex items-center space-x-2">
                 <CheckCircle2 className="w-4 h-4 text-emerald-400" />
                 <span className="font-medium text-zinc-200">Processing Complete</span>
-                {source && (
-                  <span
-                    className={`inline-flex items-center space-x-1.5 font-mono text-[11px] font-medium px-2.5 py-0.5 rounded-full border ${
-                      source === "llm"
-                        ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/20"
-                        : "bg-amber-500/10 text-amber-400 border-amber-500/20"
-                    }`}
-                  >
-                    <span
-                      className={`w-1.5 h-1.5 rounded-full ${
-                        source === "llm" ? "bg-emerald-400" : "bg-amber-400"
-                      }`}
-                    />
-                    <span>
-                      {source === "llm"
-                        ? provider === "gemini"
-                          ? "AI Mode (Gemini)"
-                          : provider === "openai"
-                          ? "AI Mode (OpenAI)"
-                          : provider === "anthropic"
-                          ? "AI Mode (Claude)"
-                          : "AI Mode"
-                        : "Offline Rule Mode"}
-                    </span>
+                {isInteractiveDemo ? (
+                  <span className="inline-flex items-center space-x-1.5 font-mono text-[11px] font-medium px-2.5 py-0.5 rounded-full border bg-cyan-500/15 text-cyan-300 border-cyan-500/30">
+                    <Sparkles className="w-3 h-3 text-cyan-400" />
+                    <span>Interactive Demo</span>
                   </span>
+                ) : (
+                  source && (
+                    <span
+                      className={`inline-flex items-center space-x-1.5 font-mono text-[11px] font-medium px-2.5 py-0.5 rounded-full border ${
+                        source === "llm"
+                          ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/20"
+                          : "bg-amber-500/10 text-amber-400 border-amber-500/20"
+                      }`}
+                    >
+                      <span
+                        className={`w-1.5 h-1.5 rounded-full ${
+                          source === "llm" ? "bg-emerald-400" : "bg-amber-400"
+                        }`}
+                      />
+                      <span>
+                        {source === "llm"
+                          ? provider === "gemini"
+                            ? "AI Mode (Gemini)"
+                            : provider === "openai"
+                            ? "AI Mode (OpenAI)"
+                            : provider === "anthropic"
+                            ? "AI Mode (Claude)"
+                            : "AI Mode"
+                          : "Offline Rule Mode"}
+                      </span>
+                    </span>
+                  )
                 )}
                 {piiMaskedCount > 0 && (
                   <span className="inline-flex items-center space-x-1 font-mono text-[11px] font-medium px-2.5 py-0.5 rounded-full border bg-cyan-500/10 text-cyan-300 border-cyan-500/20">
-                    <span>🛡️ {piiMaskedCount} PII masked locally before AI</span>
+                    <span>
+                      {isInteractiveDemo
+                        ? `🛡️ ${piiMaskedCount} PII masked locally`
+                        : `🛡️ ${piiMaskedCount} PII masked locally before AI`}
+                    </span>
                   </span>
                 )}
               </div>
@@ -311,14 +403,14 @@ export const App: React.FC = () => {
                   <AlertTriangle className="w-4 h-4 text-amber-400 flex-shrink-0" />
                   <span>
                     {fallbackReason === "OVERLOADED"
-                      ? "AI sedang sibuk (503). Hasil di bawah sementara diproses pakai Offline Mode."
+                      ? "AI is currently overloaded (503). Results below were processed using Offline Mode."
                       : fallbackReason === "RATE_LIMIT"
-                      ? "Batas kuota AI sementara tercapai (429). Dialihkan ke Offline Mode — coba lagi sebentar lagi."
+                      ? "AI rate limit reached (429). Switched to Offline Mode — please retry shortly."
                       : fallbackReason === "TIMEOUT"
-                      ? "Respons AI terlalu lama. Dialihkan ke Offline Mode agar Anda tidak menunggu."
+                      ? "AI response took too long. Switched to Offline Mode so you don't have to wait."
                       : fallbackReason === "AUTH_ERROR"
-                      ? "API key AI ditolak (401/403). Periksa konfigurasi .env Anda."
-                      : "Layanan AI mengalami gangguan. Hasil di bawah sementara diproses pakai Offline Mode."}
+                      ? "AI API key rejected (401/403). Please check your .env or AI Settings configuration."
+                      : "AI service encountered an error. Results below were processed using Offline Mode."}
                   </span>
                 </div>
                 {fallbackReason !== "AUTH_ERROR" && (
@@ -335,15 +427,31 @@ export const App: React.FC = () => {
               </div>
             )}
 
+            {isInteractiveDemo && (
+              <div className="flex items-center space-x-2 px-3.5 py-2 rounded-lg bg-cyan-500/10 border border-cyan-500/25 text-cyan-200 text-xs">
+                <Sparkles className="w-3.5 h-3.5 text-cyan-400 flex-shrink-0" />
+                <span>
+                  Interactive Demo active — try clicking &apos;Move to Next Free Slot&apos;, editing an event inline, or exporting .ics.
+                </span>
+              </div>
+            )}
+
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 min-h-[380px]">
-              <ActionItemsList tasks={tasks} onToggleTask={handleToggleTask} />
+              <ActionItemsList
+                tasks={tasks}
+                onToggleTask={handleToggleTask}
+                onUpdateTask={handleUpdateTask}
+              />
               <CalendarEventsList
                 events={events}
+                existingEvents={existingEvents}
                 existingEventsCount={existingEvents.length}
+                resolvedEventIds={resolvedEventIds}
                 conflicts={conflicts}
                 onUploadExistingIcs={handleUploadExistingIcs}
                 onClearExistingIcs={handleClearExistingIcs}
                 onMoveToNextFreeSlot={handleMoveToNextFreeSlot}
+                onUpdateEvent={handleUpdateEvent}
               />
             </div>
           </div>

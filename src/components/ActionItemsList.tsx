@@ -5,10 +5,40 @@ import { ActionTask } from "../types";
 interface ActionItemsListProps {
   tasks: ActionTask[];
   onToggleTask?: (id: string) => void;
+  onUpdateTask?: (id: string, updates: Partial<Pick<ActionTask, "title" | "priority">>) => void;
 }
 
-export const ActionItemsList: React.FC<ActionItemsListProps> = ({ tasks, onToggleTask }) => {
+const PRIORITY_CYCLE: ActionTask["priority"][] = ["High", "Medium", "Low"];
+
+export const ActionItemsList: React.FC<ActionItemsListProps> = ({
+  tasks,
+  onToggleTask,
+  onUpdateTask
+}) => {
   const [copied, setCopied] = useState(false);
+  const [editingTaskId, setEditingTaskId] = useState<string | null>(null);
+  const [editingTitle, setEditingTitle] = useState<string>("");
+
+  const startEditingTitle = (e: React.MouseEvent, task: ActionTask) => {
+    e.stopPropagation();
+    setEditingTaskId(task.id);
+    setEditingTitle(task.title);
+  };
+
+  const commitTitleEdit = (task: ActionTask) => {
+    const trimmed = editingTitle.trim();
+    if (trimmed && trimmed !== task.title) {
+      onUpdateTask?.(task.id, { title: trimmed });
+    }
+    setEditingTaskId(null);
+  };
+
+  const handleCyclePriority = (e: React.MouseEvent, task: ActionTask) => {
+    e.stopPropagation();
+    const idx = PRIORITY_CYCLE.indexOf(task.priority);
+    const nextPriority = PRIORITY_CYCLE[(idx + 1) % PRIORITY_CYCLE.length];
+    onUpdateTask?.(task.id, { priority: nextPriority });
+  };
 
   const completedCount = tasks.filter(t => t.completed).length;
 
@@ -110,13 +140,36 @@ export const ActionItemsList: React.FC<ActionItemsListProps> = ({ tasks, onToggl
                   </div>
 
                   <div className="flex-1 min-w-0">
-                    <span
-                      className={`text-xs leading-relaxed font-medium block transition-all ${
-                        isCompleted ? "line-through text-zinc-500" : "text-zinc-200"
-                      }`}
-                    >
-                      {task.title}
-                    </span>
+                    {editingTaskId === task.id ? (
+                      <input
+                        type="text"
+                        value={editingTitle}
+                        autoFocus
+                        onClick={e => e.stopPropagation()}
+                        onChange={e => setEditingTitle(e.target.value)}
+                        onBlur={() => commitTitleEdit(task)}
+                        onKeyDown={e => {
+                          if (e.key === "Enter") {
+                            e.preventDefault();
+                            commitTitleEdit(task);
+                          } else if (e.key === "Escape") {
+                            e.preventDefault();
+                            setEditingTaskId(null);
+                          }
+                        }}
+                        className="w-full bg-zinc-900 border border-emerald-500/60 rounded px-2 py-0.5 text-xs text-zinc-100 focus:outline-none"
+                      />
+                    ) : (
+                      <span
+                        onClick={e => startEditingTitle(e, task)}
+                        title="Click to edit task title"
+                        className={`text-xs leading-relaxed font-medium block transition-all cursor-text hover:text-white ${
+                          isCompleted ? "line-through text-zinc-500" : "text-zinc-200"
+                        }`}
+                      >
+                        {task.title}
+                      </span>
+                    )}
                     {task.reasoning && (
                       <span
                         className={`block text-[11px] font-normal mt-0.5 truncate transition-all ${
@@ -129,13 +182,16 @@ export const ActionItemsList: React.FC<ActionItemsListProps> = ({ tasks, onToggl
                   </div>
                 </div>
 
-                <span
-                  className={`text-[10px] font-mono font-medium px-2 py-0.5 rounded-full border flex-shrink-0 transition-opacity ${
+                <button
+                  type="button"
+                  onClick={e => handleCyclePriority(e, task)}
+                  title="Click to cycle priority (High → Medium → Low)"
+                  className={`text-[10px] font-mono font-medium px-2 py-0.5 rounded-full border flex-shrink-0 transition-opacity cursor-pointer hover:brightness-125 ${
                     isCompleted ? "opacity-40" : ""
                   } ${getPriorityBadge(task.priority)}`}
                 >
                   {task.priority}
-                </span>
+                </button>
               </li>
             );
           })}

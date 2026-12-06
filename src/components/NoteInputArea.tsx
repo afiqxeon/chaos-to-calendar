@@ -279,21 +279,36 @@ export const NoteInputArea: React.FC<NoteInputAreaProps> = ({
   return (
     <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-xl p-5 shadow-xl backdrop-blur-sm">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-3">
-        <div className="flex items-center space-x-2">
-          <FileText className="w-4 h-4 text-emerald-400" />
-          <h2 className="text-sm font-semibold text-zinc-200">Input Notes or Brain Dump</h2>
-          <span className="text-xs font-mono text-zinc-500">
-            ({wordCount} {wordCount === 1 ? "word" : "words"})
-          </span>
-        </div>
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center space-x-2 min-w-0">
+            <FileText className="w-4 h-4 text-emerald-400 flex-shrink-0" />
+            <h2 className="text-sm font-semibold text-zinc-200 truncate">Input Notes or Brain Dump</h2>
+            <span className="text-xs font-mono text-zinc-500 whitespace-nowrap">
+              ({wordCount} {wordCount === 1 ? "word" : "words"})
+            </span>
+          </div>
 
-        <div className="flex flex-wrap items-center gap-2 relative" ref={dropdownRef}>
           {hasWorkspaceData && (
             <button
               type="button"
               onClick={handleClear}
               disabled={isLoading}
-              className="inline-flex items-center space-x-1 text-xs text-zinc-400 hover:text-rose-300 px-2.5 py-1.5 rounded-md hover:bg-rose-500/10 border border-transparent hover:border-rose-500/25 transition-colors cursor-pointer"
+              className="sm:hidden inline-flex items-center space-x-1 text-xs text-zinc-400 hover:text-rose-300 px-2 py-1 rounded-md hover:bg-rose-500/10 border border-transparent hover:border-rose-500/25 transition-colors cursor-pointer whitespace-nowrap flex-shrink-0"
+              title="Reset entire workspace (notes, image, results, and conflict state)"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>Clear All</span>
+            </button>
+          )}
+        </div>
+
+        <div className="flex items-center gap-2 relative w-full sm:w-auto" ref={dropdownRef}>
+          {hasWorkspaceData && (
+            <button
+              type="button"
+              onClick={handleClear}
+              disabled={isLoading}
+              className="hidden sm:inline-flex items-center space-x-1 text-xs text-zinc-400 hover:text-rose-300 px-2.5 py-1.5 rounded-md hover:bg-rose-500/10 border border-transparent hover:border-rose-500/25 transition-colors cursor-pointer whitespace-nowrap"
               title="Reset entire workspace (notes, image, results, and conflict state)"
             >
               <RotateCcw className="w-3.5 h-3.5" />
@@ -301,30 +316,34 @@ export const NoteInputArea: React.FC<NoteInputAreaProps> = ({
             </button>
           )}
 
-          <button
-            type="button"
-            onClick={onTryDemo}
-            disabled={isLoading}
-            className="flex items-center space-x-1.5 text-xs font-semibold text-cyan-300 hover:text-cyan-200 bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/35 px-3 py-1.5 rounded-lg transition-all cursor-pointer shadow-sm active:scale-[0.99]"
-            title="Instant 0ms interactive demo with PII masking & schedule conflict"
-          >
-            <Zap className="w-3.5 h-3.5 text-cyan-400" />
-            <span>Try 30s Demo</span>
-          </button>
-
-          {/* Scenario Selector Dropdown Trigger */}
-          <div className="relative">
+          <div className="grid grid-cols-2 gap-2 w-full sm:flex sm:items-center sm:w-auto">
             <button
               type="button"
-              onClick={() => setDropdownOpen(prev => !prev)}
+              onClick={onTryDemo}
               disabled={isLoading}
-              className="flex items-center space-x-2 text-xs font-medium text-emerald-400 hover:text-emerald-300 bg-emerald-500/10 hover:bg-emerald-500/15 border border-emerald-500/25 px-3 py-1.5 rounded-lg transition-all cursor-pointer shadow-sm active:scale-[0.99]"
-              title="Select sample scenario"
+              className="flex items-center justify-center space-x-1.5 text-xs font-semibold text-cyan-300 hover:text-cyan-200 bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/35 px-3 py-2 sm:py-1.5 min-h-[40px] sm:min-h-0 rounded-lg transition-all cursor-pointer shadow-sm active:scale-[0.99] whitespace-nowrap"
+              title="Instant 0ms interactive demo with PII masking & schedule conflict"
             >
-              <Sparkles className="w-3.5 h-3.5 text-emerald-400" />
-              <span>Sample: <strong className="font-semibold text-emerald-300">{activePreset.label.split(" ")[0]}</strong></span>
-              <ChevronDown className={`w-3 h-3 text-emerald-400 transition-transform duration-200 ${dropdownOpen ? "rotate-180" : ""}`} />
+              <Zap className="w-3.5 h-3.5 text-cyan-400 flex-shrink-0" />
+              <span>Try 30s Demo</span>
             </button>
+
+            {/* Scenario Selector Dropdown Trigger */}
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setDropdownOpen(prev => !prev)}
+                disabled={isLoading}
+                className="w-full sm:w-auto flex items-center justify-center space-x-1.5 text-xs font-medium text-emerald-400 hover:text-emerald-300 bg-emerald-500/10 hover:bg-emerald-500/15 border border-emerald-500/25 px-3 py-2 sm:py-1.5 min-h-[40px] sm:min-h-0 rounded-lg transition-all cursor-pointer shadow-sm active:scale-[0.99] whitespace-nowrap"
+                title="Select sample scenario"
+              >
+                <Sparkles className="w-3.5 h-3.5 text-emerald-400 flex-shrink-0" />
+                <span>
+                  <span className="hidden sm:inline">Sample: </span>
+                  <strong className="font-semibold text-emerald-300">{activePreset.label.split(" ")[0]}</strong>
+                </span>
+                <ChevronDown className={`w-3 h-3 text-emerald-400 flex-shrink-0 transition-transform duration-200 ${dropdownOpen ? "rotate-180" : ""}`} />
+              </button>
 
             {/* Dropdown Menu */}
             {dropdownOpen && (
@@ -378,6 +397,7 @@ export const NoteInputArea: React.FC<NoteInputAreaProps> = ({
                 </div>
               </div>
             )}
+            </div>
           </div>
         </div>
       </div>
@@ -398,7 +418,7 @@ export const NoteInputArea: React.FC<NoteInputAreaProps> = ({
           disabled={isLoading}
           rows={6}
           placeholder="Paste messy meeting fragments, voice notes, chat threads, or drop/paste a whiteboard screenshot (PNG/JPEG/WEBP, max 4MB)..."
-          className="w-full bg-zinc-950/80 border border-zinc-800 focus:border-emerald-500/60 focus:ring-1 focus:ring-emerald-500/30 rounded-lg p-3.5 text-sm text-zinc-100 placeholder-zinc-500 font-sans resize-y focus:outline-none transition-all leading-relaxed"
+          className="w-full bg-zinc-950/80 border border-zinc-800 focus:border-emerald-500/60 focus:ring-1 focus:ring-emerald-500/30 rounded-lg p-3.5 text-base sm:text-sm text-zinc-100 placeholder-zinc-500 font-sans resize-y focus:outline-none transition-all leading-relaxed"
         />
 
         {isDragging && (
@@ -442,7 +462,7 @@ export const NoteInputArea: React.FC<NoteInputAreaProps> = ({
       )}
 
       <div className="mt-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-2 border-t border-zinc-800/60">
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="grid grid-cols-2 gap-2 w-full sm:flex sm:items-center sm:w-auto">
           <input
             ref={fileInputRef}
             type="file"
@@ -454,7 +474,7 @@ export const NoteInputArea: React.FC<NoteInputAreaProps> = ({
             type="button"
             onClick={() => fileInputRef.current?.click()}
             disabled={isLoading || !aiEnabled}
-            className={`flex items-center space-x-1.5 text-xs font-medium px-3 py-1.5 rounded-lg border transition-colors ${
+            className={`flex items-center justify-center space-x-1.5 text-xs font-medium px-3 py-2 sm:py-1.5 min-h-[40px] sm:min-h-0 rounded-lg border transition-colors ${
               !aiEnabled
                 ? "bg-zinc-900/60 text-zinc-500 border-zinc-800 cursor-not-allowed opacity-60"
                 : "text-zinc-300 hover:text-zinc-100 bg-zinc-800/70 hover:bg-zinc-800 border-zinc-700/80 cursor-pointer disabled:opacity-50"
@@ -482,7 +502,7 @@ export const NoteInputArea: React.FC<NoteInputAreaProps> = ({
                 ? "Stop voice recording"
                 : "Start voice brain dump"
             }
-            className={`flex items-center space-x-1.5 text-xs font-medium px-3 py-1.5 rounded-lg border transition-all ${
+            className={`flex items-center justify-center space-x-1.5 text-xs font-medium px-3 py-2 sm:py-1.5 min-h-[40px] sm:min-h-0 rounded-lg border transition-all ${
               !isSpeechSupported
                 ? "bg-zinc-900/60 text-zinc-500 border-zinc-800 cursor-not-allowed opacity-60"
                 : isListening

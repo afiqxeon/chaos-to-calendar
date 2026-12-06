@@ -288,10 +288,10 @@ export const App: React.FC = () => {
         }}
       />
 
-      <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-6 sm:py-8 space-y-6">
+      <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 pt-4 pb-5 sm:py-8 space-y-5 sm:space-y-6">
         {/* Intro Banner */}
-        <div className="text-center max-w-2xl mx-auto space-y-1.5 pb-2">
-          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-white">
+        <div className="text-center max-w-2xl mx-auto space-y-1.5 pb-1 sm:pb-2">
+          <h1 className="text-2xl sm:text-4xl font-bold tracking-tight text-white leading-tight">
             Turn meeting chaos into calendar clarity
           </h1>
           <p className="text-xs sm:text-sm text-zinc-400">
@@ -345,19 +345,19 @@ export const App: React.FC = () => {
         {/* Results Section */}
         {hasProcessed && (
           <div className="space-y-4 animate-fadeIn">
-            <div className="flex items-center justify-between text-xs text-zinc-400 px-1">
-              <div className="flex items-center space-x-2">
-                <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-                <span className="font-medium text-zinc-200">Processing Complete</span>
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-400 px-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <CheckCircle2 className="w-4 h-4 text-emerald-400 flex-shrink-0" />
+                <span className="font-medium text-zinc-200 whitespace-nowrap">Processing Complete</span>
                 {isInteractiveDemo ? (
-                  <span className="inline-flex items-center space-x-1.5 font-mono text-[11px] font-medium px-2.5 py-0.5 rounded-full border bg-cyan-500/15 text-cyan-300 border-cyan-500/30">
+                  <span className="inline-flex items-center space-x-1.5 font-mono text-[11px] font-medium px-2.5 py-0.5 rounded-full border bg-cyan-500/15 text-cyan-300 border-cyan-500/30 whitespace-nowrap">
                     <Sparkles className="w-3 h-3 text-cyan-400" />
                     <span>Interactive Demo</span>
                   </span>
                 ) : (
                   source && (
                     <span
-                      className={`inline-flex items-center space-x-1.5 font-mono text-[11px] font-medium px-2.5 py-0.5 rounded-full border ${
+                      className={`inline-flex items-center space-x-1.5 font-mono text-[11px] font-medium px-2.5 py-0.5 rounded-full border whitespace-nowrap ${
                         source === "llm"
                           ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/20"
                           : "bg-amber-500/10 text-amber-400 border-amber-500/20"
@@ -383,7 +383,7 @@ export const App: React.FC = () => {
                   )
                 )}
                 {piiMaskedCount > 0 && (
-                  <span className="inline-flex items-center space-x-1 font-mono text-[11px] font-medium px-2.5 py-0.5 rounded-full border bg-cyan-500/10 text-cyan-300 border-cyan-500/20">
+                  <span className="inline-flex items-center space-x-1 font-mono text-[11px] font-medium px-2.5 py-0.5 rounded-full border bg-cyan-500/10 text-cyan-300 border-cyan-500/20 whitespace-nowrap">
                     <span>
                       {isInteractiveDemo
                         ? `🛡️ ${piiMaskedCount} PII masked locally`
@@ -392,7 +392,7 @@ export const App: React.FC = () => {
                   </span>
                 )}
               </div>
-              <span className="text-[11px] text-zinc-500">
+              <span className="text-[11px] text-zinc-500 whitespace-nowrap">
                 Extracted {tasks.length} {tasks.length === 1 ? "task" : "tasks"} & {events.length} {events.length === 1 ? "event" : "events"}
               </span>
             </div>

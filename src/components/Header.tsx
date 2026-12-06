@@ -21,10 +21,10 @@ export const Header: React.FC<HeaderProps> = ({
           </div>
           <div>
             <div className="flex items-center space-x-2">
-              <span className="font-semibold text-zinc-100 tracking-tight text-base sm:text-lg">
+              <span className="font-semibold text-zinc-100 tracking-tight whitespace-nowrap text-base sm:text-lg">
                 Chaos-to-Calendar
               </span>
-              <span className="text-[10px] font-mono font-medium px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+              <span className="hidden sm:inline-flex text-[10px] font-mono font-medium px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
                 v2.0
               </span>
             </div>
@@ -43,16 +43,18 @@ export const Header: React.FC<HeaderProps> = ({
           <button
             type="button"
             onClick={onOpenJudgeGuide}
+            aria-label="For Judges"
             className="flex items-center space-x-1.5 px-2.5 py-1.5 rounded-md bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 hover:border-cyan-500/40 text-xs text-cyan-300 hover:text-cyan-200 transition-colors cursor-pointer"
             title="30s Walkthrough, Privacy Architecture & Honest Limits"
           >
             <Info className="w-3.5 h-3.5 text-cyan-400" />
-            <span className="font-medium text-[11px]">For Judges</span>
+            <span className="hidden sm:inline font-medium text-[11px]">For Judges</span>
           </button>
 
           <button
             type="button"
             onClick={onOpenAiSettings}
+            aria-label="AI Settings"
             className="flex items-center space-x-1.5 px-2.5 py-1.5 rounded-md bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 hover:border-zinc-700 text-xs text-zinc-200 transition-colors cursor-pointer"
             title="Configure Bring Your Own Key (BYOK) AI settings"
           >
@@ -62,7 +64,7 @@ export const Header: React.FC<HeaderProps> = ({
               }`}
             />
             <Settings className="w-3.5 h-3.5 text-zinc-400" />
-            <span className="font-medium text-[11px]">AI Settings</span>
+            <span className="hidden sm:inline font-medium text-[11px]">AI Settings</span>
           </button>
         </div>
       </div>

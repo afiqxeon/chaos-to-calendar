@@ -80,7 +80,15 @@ async function fetchProviderJson(
 
   if (!response.ok) {
     const { reason, retryable } = classifyHttpStatus(response.status);
-    throw new LlmProviderError(`${provider} API error (${response.status})`, {
+    const errBody = await response.json().catch(() => null);
+    const detail = errBody?.error?.message || errBody?.message || "";
+    const providerLabel =
+      provider === "gemini" ? "Gemini" : provider === "openai" ? "OpenAI" : "Anthropic";
+    const message = detail
+      ? `${providerLabel} (${response.status}): ${detail}`
+      : `${providerLabel} API error (${response.status})`;
+
+    throw new LlmProviderError(message, {
       provider,
       reason,
       status: response.status,
@@ -102,6 +110,7 @@ function buildMultimodalTextPrompt(notes: string): string {
 }
 
 export function createGeminiAdapter(apiKey: string, model = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite"): LlmProviderAdapter {
+  const cleanModel = (model || "gemini-3.5-flash-lite").replace(/^models\//, "").trim();
   return {
     provider: "gemini",
     async generateJson({ systemPrompt, notes, imageBase64, imageMimeType }) {
@@ -121,7 +130,7 @@ export function createGeminiAdapter(apiKey: string, model = process.env.GEMINI_M
         text: hasImage ? buildMultimodalTextPrompt(notes) : notes
       });
 
-      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(cleanModel)}:generateContent?key=${encodeURIComponent(apiKey)}`;
       const data = await fetchProviderJson("gemini", endpoint, {
         method: "POST",
         headers: {
@@ -254,7 +263,7 @@ export function createAdapterForProvider(
   model?: string
 ): LlmProviderAdapter {
   const cleanKey = apiKey.trim();
-  const cleanModel = model?.trim() || undefined;
+  const cleanModel = model?.replace(/^models\//, "").trim() || undefined;
   if (provider === "gemini") {
     return createGeminiAdapter(cleanKey, cleanModel);
   }
@@ -262,6 +271,45 @@ export function createAdapterForProvider(
     return createOpenAiAdapter(cleanKey, undefined, cleanModel);
   }
   return createAnthropicAdapter(cleanKey, undefined, cleanModel);
+}
+
+function pickRecommendedModel(provider: LlmProviderName, models: string[]): string {
+  if (models.length === 0) {
+    return getDefaultModelForProvider(provider);
+  }
+  if (provider === "gemini") {
+    return (
+      models.find(m => m === "gemini-3.5-flash-lite") ||
+      models.find(m => m.includes("flash-lite")) ||
+      models.find(m => m.includes("flash")) ||
+      models[0]
+    );
+  }
+  if (provider === "openai") {
+    return (
+      models.find(m => m === "gpt-4o-mini") ||
+      models.find(m => m === "gpt-4.1-mini") ||
+      models.find(m => m === "gpt-4o") ||
+      models[0]
+    );
+  }
+  return (
+    models.find(m => m.includes("sonnet")) ||
+    models[0]
+  );
+}
+
+/**
+ * Validates BYOK provider API key via the provider's /models endpoint
+ * and returns filtered available models + an automatically selected recommended model.
+ */
+export async function testProviderConnection(
+  provider: LlmProviderName,
+  apiKey: string
+): Promise<{ provider: LlmProviderName; models: string[]; recommendedModel: string }> {
+  const models = await listAvailableModels(provider, apiKey.trim());
+  const recommendedModel = pickRecommendedModel(provider, models);
+  return { provider, models, recommendedModel };
 }
 
 /**
@@ -314,4 +362,130 @@ export function resolveLlmAdapter(
   }
 
   return null;
+}
+
+const NON_CHAT_EXCLUDED_RE =
+  /(gemma|learnlm|robotics|computer-use|deep-research|image-generation|image|audio|realtime|tts|whisper|embedding|aqa|imagen|veo|bison|gecko|dall-e|moderation|instruct|transcribe|search|thinking|codex)/i;
+const EXPERIMENTAL_EXCLUDED_RE = /(preview|exp|nano|alpha|beta)/i;
+const GEMINI_LEGACY_PREFIX_RE = /^gemini-(1\.0|1\.5|2\.0|2\.5)/i;
+const OPENAI_LEGACY_PREFIX_RE = /^(gpt-3\.5|gpt-4-0|gpt-4-turbo|gpt-4-vision|gpt-4-32k|chatgpt-4o-latest)/i;
+const ANTHROPIC_LEGACY_PREFIX_RE = /^(claude-2|claude-instant|claude-3-opus|claude-3-sonnet|claude-3-haiku)/i;
+const OPENAI_INCLUDED_RE = /^(gpt-|o3|o4)/i;
+
+function isLegacyModel(provider: LlmProviderName, id: string): boolean {
+  if (provider === "gemini") return GEMINI_LEGACY_PREFIX_RE.test(id);
+  if (provider === "openai") return OPENAI_LEGACY_PREFIX_RE.test(id);
+  return ANTHROPIC_LEGACY_PREFIX_RE.test(id);
+}
+
+function dedupeSnapshotModels(models: string[]): string[] {
+  const unique = Array.from(new Set(models));
+  const set = new Set(unique);
+  return unique.filter(id => {
+    const baseAlias = id.replace(/-(00\d|\d{4}-\d{2}-\d{2}|\d{8}|latest)$/, "");
+    return baseAlias === id || !set.has(baseAlias);
+  });
+}
+
+function getModelSortWeight(provider: LlmProviderName, id: string): number {
+  const lower = id.toLowerCase();
+  if (provider === "gemini") {
+    if (lower === "gemini-3.5-flash-lite") return 0;
+    if (lower.startsWith("gemini-3") && lower.includes("flash-lite")) return 1;
+    if (lower.includes("flash-lite")) return 2;
+    if (lower.startsWith("gemini-3") && lower.includes("flash")) return 3;
+    if (lower.includes("flash")) return 4;
+    if (lower.includes("pro")) return 5;
+    return 6;
+  }
+  if (provider === "openai") {
+    if (lower === "gpt-4.1-mini") return 0;
+    if (lower === "gpt-4o-mini") return 1;
+    if (lower === "gpt-4.1") return 2;
+    if (lower === "gpt-4o") return 3;
+    return 4;
+  }
+  // Anthropic: prioritize newest generation (4 -> 3.7 -> 3.5) and sonnet/haiku
+  let genRank = 3;
+  if (/claude-(4|sonnet-4|haiku-4|opus-4)/i.test(lower)) genRank = 0;
+  else if (lower.includes("3-7")) genRank = 1;
+  else if (lower.includes("3-5")) genRank = 2;
+
+  let familyRank = 3;
+  if (lower.includes("sonnet")) familyRank = 0;
+  else if (lower.includes("haiku")) familyRank = 1;
+  else if (lower.includes("opus")) familyRank = 2;
+
+  return genRank * 10 + familyRank;
+}
+
+function finalizeModelList(provider: LlmProviderName, candidates: string[]): string[] {
+  const chatOnly = candidates.filter(id => id.length > 0 && !NON_CHAT_EXCLUDED_RE.test(id));
+  const strict = chatOnly.filter(
+    id => !EXPERIMENTAL_EXCLUDED_RE.test(id) && !isLegacyModel(provider, id)
+  );
+  // Safe fallback: if strict filter leaves nothing, keep chat models without legacy/preview filter
+  const selected = strict.length > 0 ? strict : chatOnly;
+  const deduped = dedupeSnapshotModels(selected);
+  return deduped.sort((a, b) => {
+    const diff = getModelSortWeight(provider, a) - getModelSortWeight(provider, b);
+    return diff !== 0 ? diff : a.localeCompare(b);
+  });
+}
+
+/**
+ * Fetches and filters stable chat/multimodal models for a given provider.
+ * Never logs the API key.
+ */
+export async function listAvailableModels(
+  provider: LlmProviderName,
+  apiKey: string
+): Promise<string[]> {
+  const cleanKey = apiKey.trim();
+
+  if (provider === "gemini") {
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(cleanKey)}`;
+    const data = await fetchProviderJson("gemini", endpoint, { method: "GET" });
+    const rawModels = Array.isArray(data?.models) ? data.models : [];
+    const candidates = rawModels
+      .filter(
+        (m: any) =>
+          Array.isArray(m?.supportedGenerationMethods) &&
+          m.supportedGenerationMethods.includes("generateContent") &&
+          typeof m?.name === "string"
+      )
+      .map((m: any) => m.name.replace(/^models\//, ""))
+      .filter((id: string) => id.startsWith("gemini-"));
+    return finalizeModelList("gemini", candidates);
+  }
+
+  if (provider === "openai") {
+    const baseUrl = (process.env.OPENAI_BASE_URL || "https://api.openai.com/v1").replace(/\/+$/, "");
+    const data = await fetchProviderJson("openai", `${baseUrl}/models`, {
+      method: "GET",
+      headers: {
+        Authorization: `Bearer ${cleanKey}`
+      }
+    });
+    const rawModels = Array.isArray(data?.data) ? data.data : [];
+    const candidates = rawModels
+      .map((m: any) => (typeof m?.id === "string" ? m.id : ""))
+      .filter((id: string) => OPENAI_INCLUDED_RE.test(id));
+    return finalizeModelList("openai", candidates);
+  }
+
+  // Anthropic
+  const baseUrl = (process.env.ANTHROPIC_BASE_URL || "https://api.anthropic.com").replace(/\/+$/, "");
+  const data = await fetchProviderJson("anthropic", `${baseUrl}/v1/models`, {
+    method: "GET",
+    headers: {
+      "x-api-key": cleanKey,
+      "anthropic-version": "2023-06-01"
+    }
+  });
+  const rawModels = Array.isArray(data?.data) ? data.data : [];
+  const candidates = rawModels
+    .map((m: any) => (typeof m?.id === "string" ? m.id : ""))
+    .filter((id: string) => id.startsWith("claude-"));
+  return finalizeModelList("anthropic", candidates);
 }

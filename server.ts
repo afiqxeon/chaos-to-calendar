@@ -2,13 +2,13 @@ import { existsSync } from "node:fs";
 import { join, normalize } from "node:path";
 import { ActionTask, CalendarEvent, ExtractionResponseSchema } from "./src/types";
 import {
-  createAdapterForProvider,
   getAppMode,
-  getDefaultModelForProvider,
+  listAvailableModels,
   LlmFailureReason,
   LlmProviderError,
   LlmProviderName,
-  resolveLlmAdapter
+  resolveLlmAdapter,
+  testProviderConnection
 } from "./src/server/llm-adapters";
 
 const PORT = Number(process.env.PORT) || 3001;
@@ -370,6 +370,43 @@ const server = Bun.serve({
       );
     }
 
+    // Fetch filtered models for a BYOK provider
+    if (url.pathname === "/api/models" && req.method === "POST") {
+      try {
+        const body = (await req.json().catch(() => ({}))) as {
+          provider?: string;
+          apiKey?: string;
+        };
+
+        const rawProvider = (body.provider || req.headers.get("x-llm-provider") || "gemini").toLowerCase();
+        const apiKey = (body.apiKey || req.headers.get("x-llm-api-key") || "").trim();
+
+        if (rawProvider !== "gemini" && rawProvider !== "openai" && rawProvider !== "anthropic") {
+          return Response.json(
+            { ok: false, error: "Unsupported provider." },
+            { status: 400, headers: corsHeaders }
+          );
+        }
+
+        if (!apiKey) {
+          return Response.json(
+            { ok: false, error: "API key is required to fetch models." },
+            { status: 400, headers: corsHeaders }
+          );
+        }
+
+        const models = await listAvailableModels(rawProvider as LlmProviderName, apiKey);
+        return Response.json({ ok: true, models }, { headers: corsHeaders });
+      } catch (err) {
+        const message = err instanceof Error ? err.message : "Failed to fetch models.";
+        const status = err instanceof LlmProviderError && err.status ? err.status : 502;
+        return Response.json(
+          { ok: false, error: message },
+          { status, headers: corsHeaders }
+        );
+      }
+    }
+
     // Test BYOK or provider connection
     if (url.pathname === "/api/test-connection" && req.method === "POST") {
       try {
@@ -381,7 +418,6 @@ const server = Bun.serve({
 
         const rawProvider = (body.provider || req.headers.get("x-llm-provider") || "gemini").toLowerCase();
         const apiKey = (body.apiKey || req.headers.get("x-llm-api-key") || "").trim();
-        const model = (body.model || req.headers.get("x-llm-model") || "").trim() || undefined;
 
         if (rawProvider !== "gemini" && rawProvider !== "openai" && rawProvider !== "anthropic") {
           return Response.json(
@@ -398,28 +434,32 @@ const server = Bun.serve({
         }
 
         const provider = rawProvider as LlmProviderName;
-        const resolvedModel = model || getDefaultModelForProvider(provider);
-        const adapter = createAdapterForProvider(provider, apiKey, resolvedModel);
-
-        await adapter.generateJson({
-          systemPrompt: 'Respond ONLY with valid JSON: {"ok": true}',
-          notes: "ping"
-        });
+        const result = await testProviderConnection(provider, apiKey);
 
         return Response.json(
-          { ok: true, provider, model: resolvedModel },
+          {
+            ok: true,
+            provider: result.provider,
+            models: result.models,
+            recommendedModel: result.recommendedModel
+          },
           { headers: corsHeaders }
         );
       } catch (err) {
         if (err instanceof LlmProviderError) {
           return Response.json(
-            { ok: false, error: err.message, code: err.reason },
-            { status: err.status || 502, headers: corsHeaders }
+            {
+              ok: false,
+              error: err.message,
+              code: err.reason,
+              upstreamStatus: err.status
+            },
+            { status: 200, headers: corsHeaders }
           );
         }
         return Response.json(
           { ok: false, error: "Connection test failed.", code: "ERROR" },
-          { status: 502, headers: corsHeaders }
+          { status: 200, headers: corsHeaders }
         );
       }
     }

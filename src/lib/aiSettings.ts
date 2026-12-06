@@ -9,10 +9,12 @@ export interface AiSettings {
 export const AI_SETTINGS_STORAGE_KEY = "chaos_to_calendar_ai_settings";
 
 export const DEFAULT_PROVIDER_MODELS: Record<AiProvider, string> = {
-  gemini: "gemini-2.5-flash",
+  gemini: "gemini-3.5-flash-lite",
   openai: "gpt-4o-mini",
   anthropic: "claude-3-5-sonnet-20241022"
 };
+
+const LEGACY_GEMINI_MODEL_RE = /^gemini-(1\.0|1\.5|2\.0|2\.5)/i;
 
 export function loadAiSettings(): AiSettings | null {
   if (typeof window === "undefined") return null;
@@ -27,11 +29,25 @@ export function loadAiSettings(): AiSettings | null {
       typeof parsed.apiKey === "string" &&
       parsed.apiKey.trim().length > 0
     ) {
-      return {
+      let model = typeof parsed.model === "string" && parsed.model.trim() ? parsed.model.trim() : undefined;
+      let migrated = false;
+
+      if (parsed.provider === "gemini" && model && LEGACY_GEMINI_MODEL_RE.test(model)) {
+        model = DEFAULT_PROVIDER_MODELS.gemini;
+        migrated = true;
+      }
+
+      const freshSettings: AiSettings = {
         provider: parsed.provider,
         apiKey: parsed.apiKey.trim(),
-        model: typeof parsed.model === "string" && parsed.model.trim() ? parsed.model.trim() : undefined
+        ...(model ? { model } : {})
       };
+
+      if (migrated) {
+        window.localStorage.setItem(AI_SETTINGS_STORAGE_KEY, JSON.stringify(freshSettings));
+      }
+
+      return freshSettings;
     }
     return null;
   } catch {
@@ -39,16 +55,24 @@ export function loadAiSettings(): AiSettings | null {
   }
 }
 
-export function saveAiSettings(settings: AiSettings): AiSettings {
-  const normalized: AiSettings = {
-    provider: settings.provider,
-    apiKey: settings.apiKey.trim(),
-    model: settings.model?.trim() || undefined
-  };
-  if (typeof window !== "undefined") {
-    window.localStorage.setItem(AI_SETTINGS_STORAGE_KEY, JSON.stringify(normalized));
+export function saveAiSettings(settings: AiSettings): AiSettings | null {
+  const trimmedKey = settings.apiKey.trim();
+  if (!trimmedKey) {
+    clearAiSettings();
+    return null;
   }
-  return normalized;
+
+  const trimmedModel = settings.model?.trim();
+  const freshSettings: AiSettings = {
+    provider: settings.provider,
+    apiKey: trimmedKey,
+    ...(trimmedModel ? { model: trimmedModel } : {})
+  };
+
+  if (typeof window !== "undefined") {
+    window.localStorage.setItem(AI_SETTINGS_STORAGE_KEY, JSON.stringify(freshSettings));
+  }
+  return freshSettings;
 }
 
 export function clearAiSettings(): void {

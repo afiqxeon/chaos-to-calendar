@@ -175,7 +175,7 @@ export const CalendarEventsList: React.FC<CalendarEventsListProps> = ({
           </span>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="grid grid-cols-2 gap-2 w-full sm:flex sm:items-center sm:w-auto">
           <input
             ref={icsInputRef}
             type="file"
@@ -185,8 +185,8 @@ export const CalendarEventsList: React.FC<CalendarEventsListProps> = ({
           />
 
           {existingEventsCount > 0 ? (
-            <div className="flex items-center space-x-1.5 text-[11px] font-mono px-2.5 py-1 rounded-lg bg-zinc-800/90 border border-zinc-700 text-zinc-300">
-              <CalendarCheck2 className="w-3.5 h-3.5 text-emerald-400" />
+            <div className="flex items-center justify-center space-x-1.5 text-[11px] font-mono px-2.5 py-2 sm:py-1 rounded-lg bg-zinc-800/90 border border-zinc-700 text-zinc-300 whitespace-nowrap">
+              <CalendarCheck2 className="w-3.5 h-3.5 text-emerald-400 flex-shrink-0" />
               <span>{existingEventsCount} loaded</span>
               <button
                 type="button"
@@ -201,10 +201,10 @@ export const CalendarEventsList: React.FC<CalendarEventsListProps> = ({
             <button
               type="button"
               onClick={() => icsInputRef.current?.click()}
-              className="flex items-center space-x-1.5 text-xs font-medium px-2.5 py-1.5 rounded-lg bg-zinc-800/80 hover:bg-zinc-800 text-zinc-300 hover:text-zinc-100 border border-zinc-700/80 transition-all cursor-pointer"
+              className="flex items-center justify-center space-x-1.5 text-xs font-medium px-2.5 py-2 sm:py-1.5 rounded-lg bg-zinc-800/80 hover:bg-zinc-800 text-zinc-300 hover:text-zinc-100 border border-zinc-700/80 transition-all cursor-pointer whitespace-nowrap"
               title="Upload or drop your existing .ics calendar file locally to check schedule conflicts"
             >
-              <CalendarCheck2 className="w-3.5 h-3.5 text-amber-400" />
+              <CalendarCheck2 className="w-3.5 h-3.5 text-amber-400 flex-shrink-0" />
               <span>Check Conflicts (.ics)</span>
             </button>
           )}
@@ -213,10 +213,10 @@ export const CalendarEventsList: React.FC<CalendarEventsListProps> = ({
             <button
               type="button"
               onClick={handleExportAll}
-              className="flex items-center space-x-1.5 text-xs font-medium px-3 py-1.5 rounded-lg bg-cyan-600/15 hover:bg-cyan-600/25 text-cyan-300 hover:text-cyan-200 border border-cyan-500/30 transition-all cursor-pointer shadow-sm"
+              className="flex items-center justify-center space-x-1.5 text-xs font-medium px-3 py-2 sm:py-1.5 rounded-lg bg-cyan-600/15 hover:bg-cyan-600/25 text-cyan-300 hover:text-cyan-200 border border-cyan-500/30 transition-all cursor-pointer shadow-sm whitespace-nowrap"
               title="Download all events into a single .ics calendar file"
             >
-              <Download className="w-3.5 h-3.5" />
+              <Download className="w-3.5 h-3.5 flex-shrink-0" />
               <span>Export All (.ics)</span>
             </button>
           )}

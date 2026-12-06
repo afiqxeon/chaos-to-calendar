@@ -1,7 +1,12 @@
 export type LlmProviderName = "gemini" | "openai" | "anthropic";
 export type LlmProviderMode = "auto" | LlmProviderName;
+export type AppMode = "demo" | "production";
 export type SupportedImageMimeType = "image/png" | "image/jpeg" | "image/webp";
 export type LlmFailureReason = "OVERLOADED" | "RATE_LIMIT" | "TIMEOUT" | "AUTH_ERROR" | "ERROR";
+
+export function getAppMode(): AppMode {
+  return (process.env.APP_MODE || "").toLowerCase() === "demo" ? "demo" : "production";
+}
 
 export class LlmProviderError extends Error {
   readonly status?: number;
@@ -237,11 +242,51 @@ export function createAnthropicAdapter(
   };
 }
 
+export function getDefaultModelForProvider(provider: LlmProviderName): string {
+  if (provider === "gemini") return process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
+  if (provider === "openai") return process.env.OPENAI_MODEL || "gpt-4o-mini";
+  return process.env.ANTHROPIC_MODEL || "claude-3-5-sonnet-20241022";
+}
+
+export function createAdapterForProvider(
+  provider: LlmProviderName,
+  apiKey: string,
+  model?: string
+): LlmProviderAdapter {
+  const cleanKey = apiKey.trim();
+  const cleanModel = model?.trim() || undefined;
+  if (provider === "gemini") {
+    return createGeminiAdapter(cleanKey, cleanModel);
+  }
+  if (provider === "openai") {
+    return createOpenAiAdapter(cleanKey, undefined, cleanModel);
+  }
+  return createAnthropicAdapter(cleanKey, undefined, cleanModel);
+}
+
 /**
- * Resolves the active LLM provider adapter based on LLM_PROVIDER ("auto" | "gemini" | "openai" | "anthropic")
- * and available API keys. Priority in "auto" mode: GEMINI_API_KEY -> OPENAI_API_KEY -> ANTHROPIC_AUTH_TOKEN / ANTHROPIC_API_KEY.
+ * Resolves the active LLM provider adapter based on APP_MODE ("demo" | "production"):
+ * - Always prioritizes BYOK header (x-llm-api-key) when provided.
+ * - In "production" mode: ignores all .env server keys; returns null if no BYOK key is provided.
+ * - In "demo" mode: falls back to .env server keys using LLM_PROVIDER ("auto" | "gemini" | "openai" | "anthropic").
  */
-export function resolveLlmAdapter(overrideAnthropicKey?: string): LlmProviderAdapter | null {
+export function resolveLlmAdapter(
+  overrideAnthropicKey?: string,
+  byok?: { provider?: string; apiKey?: string; model?: string }
+): LlmProviderAdapter | null {
+  if (isUsableKey(byok?.apiKey)) {
+    const rawProvider = byok?.provider?.toLowerCase();
+    const provider: LlmProviderName =
+      rawProvider === "gemini" || rawProvider === "openai" || rawProvider === "anthropic"
+        ? rawProvider
+        : "gemini";
+    return createAdapterForProvider(provider, byok.apiKey, byok?.model);
+  }
+
+  if (getAppMode() === "production") {
+    return null;
+  }
+
   const mode = (process.env.LLM_PROVIDER || "auto").toLowerCase() as LlmProviderMode;
   const geminiKey = process.env.GEMINI_API_KEY;
   const openaiKey = process.env.OPENAI_API_KEY;

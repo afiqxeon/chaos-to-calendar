@@ -3,6 +3,8 @@ import { Header } from "./components/Header";
 import { NoteInputArea } from "./components/NoteInputArea";
 import { ActionItemsList } from "./components/ActionItemsList";
 import { CalendarEventsList } from "./components/CalendarEventsList";
+import { AiSettingsModal } from "./components/AiSettingsModal";
+import { AiSettings, clearAiSettings, loadAiSettings, saveAiSettings } from "./lib/aiSettings";
 import { ActionTask, CalendarEvent } from "./types";
 import { scrubPii, restorePii } from "./utils/privacy";
 import { ParsedEvent, parseExistingIcs, detectConflicts, findNextFreeSlot } from "./utils/conflict";
@@ -20,7 +22,11 @@ export const App: React.FC = () => {
   const [hasProcessed, setHasProcessed] = useState<boolean>(false);
   const [source, setSource] = useState<"llm" | "parser" | null>(null);
   const [provider, setProvider] = useState<"gemini" | "openai" | "anthropic" | null>(null);
-  const [aiEnabled, setAiEnabled] = useState<boolean>(false);
+  const [serverAiEnabled, setServerAiEnabled] = useState<boolean>(false);
+  const [appMode, setAppMode] = useState<"demo" | "production">("production");
+  const [byokSettings, setByokSettings] = useState<AiSettings | null>(() => loadAiSettings());
+  const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(false);
+  const aiEnabled = Boolean(byokSettings?.apiKey?.trim()) || serverAiEnabled;
   const [fallbackReason, setFallbackReason] = useState<FallbackReason | null>(null);
   const [serverErrorRetryable, setServerErrorRetryable] = useState<boolean>(true);
   const [imageBase64, setImageBase64] = useState<string | null>(null);
@@ -38,17 +44,19 @@ export const App: React.FC = () => {
         }
         if (res.ok && active) {
           const data = await res.json();
-          setAiEnabled(Boolean(data.aiEnabled));
+          setAppMode(data.appMode === "demo" ? "demo" : "production");
+          setServerAiEnabled(Boolean(data.aiEnabled));
         }
       } catch {
         try {
           const res = await fetch("http://127.0.0.1:3001/api/health");
           if (res.ok && active) {
             const data = await res.json();
-            setAiEnabled(Boolean(data.aiEnabled));
+            setAppMode(data.appMode === "demo" ? "demo" : "production");
+            setServerAiEnabled(Boolean(data.aiEnabled));
           }
         } catch {
-          if (active) setAiEnabled(false);
+          if (active) setServerAiEnabled(false);
         }
       }
     };
@@ -124,24 +132,35 @@ export const App: React.FC = () => {
         timezone
       });
 
+      const headers: Record<string, string> = {
+        "Content-Type": "application/json"
+      };
+      if (byokSettings?.apiKey?.trim()) {
+        headers["x-llm-provider"] = byokSettings.provider;
+        headers["x-llm-api-key"] = byokSettings.apiKey.trim();
+        if (byokSettings.model?.trim()) {
+          headers["x-llm-model"] = byokSettings.model.trim();
+        }
+      }
+
       let res: Response;
       try {
         res = await fetch("/api/process", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers,
           body: payload
         });
         if (!res.ok && res.status >= 500) {
           res = await fetch("http://127.0.0.1:3001/api/process", {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
+            headers,
             body: payload
           });
         }
       } catch (proxyErr) {
         res = await fetch("http://127.0.0.1:3001/api/process", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers,
           body: payload
         });
       }
@@ -172,7 +191,25 @@ export const App: React.FC = () => {
 
   return (
     <div className="min-h-screen bg-zinc-950 text-zinc-100 flex flex-col font-sans">
-      <Header />
+      <Header
+        aiEnabled={aiEnabled}
+        onOpenAiSettings={() => setIsSettingsOpen(true)}
+      />
+
+      <AiSettingsModal
+        isOpen={isSettingsOpen}
+        onClose={() => setIsSettingsOpen(false)}
+        appMode={appMode}
+        initialSettings={byokSettings}
+        onSave={settings => {
+          const saved = saveAiSettings(settings);
+          setByokSettings(saved);
+        }}
+        onClear={() => {
+          clearAiSettings();
+          setByokSettings(null);
+        }}
+      />
 
       <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-6 sm:py-8 space-y-6">
         {/* Intro Banner */}
@@ -190,6 +227,7 @@ export const App: React.FC = () => {
           notes={notes}
           setNotes={setNotes}
           aiEnabled={aiEnabled}
+          appMode={appMode}
           imageBase64={imageBase64}
           imageMimeType={imageMimeType}
           onImageChange={(b64, mime) => {

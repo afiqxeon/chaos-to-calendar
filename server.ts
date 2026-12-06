@@ -1,7 +1,15 @@
 import { existsSync } from "node:fs";
 import { join, normalize } from "node:path";
 import { ActionTask, CalendarEvent, ExtractionResponseSchema } from "./src/types";
-import { LlmFailureReason, LlmProviderError, LlmProviderName, resolveLlmAdapter } from "./src/server/llm-adapters";
+import {
+  createAdapterForProvider,
+  getAppMode,
+  getDefaultModelForProvider,
+  LlmFailureReason,
+  LlmProviderError,
+  LlmProviderName,
+  resolveLlmAdapter
+} from "./src/server/llm-adapters";
 
 const PORT = Number(process.env.PORT) || 3001;
 const DIST_DIR = join(process.cwd(), "dist");
@@ -335,29 +343,85 @@ const server = Bun.serve({
   async fetch(req) {
     const url = new URL(req.url);
 
-    // Standard CORS headers
+    // Standard CORS headers (include BYOK headers)
     const corsHeaders = {
       "Access-Control-Allow-Origin": "*",
       "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-      "Access-Control-Allow-Headers": "Content-Type, Authorization"
+      "Access-Control-Allow-Headers": "Content-Type, Authorization, x-llm-provider, x-llm-api-key, x-llm-model"
     };
 
     if (req.method === "OPTIONS") {
       return new Response(null, { headers: corsHeaders });
     }
 
-    // Health check with active AI capability status
+    // Health check with APP_MODE and active AI capability status
     if (url.pathname === "/api/health") {
-      const activeAdapter = resolveLlmAdapter();
+      const appMode = getAppMode();
+      const activeAdapter = appMode === "demo" ? resolveLlmAdapter() : null;
       return Response.json(
         {
           status: "ok",
           port: PORT,
+          appMode,
           aiEnabled: Boolean(activeAdapter),
           provider: activeAdapter?.provider ?? null
         },
         { headers: corsHeaders }
       );
+    }
+
+    // Test BYOK or provider connection
+    if (url.pathname === "/api/test-connection" && req.method === "POST") {
+      try {
+        const body = (await req.json().catch(() => ({}))) as {
+          provider?: string;
+          apiKey?: string;
+          model?: string;
+        };
+
+        const rawProvider = (body.provider || req.headers.get("x-llm-provider") || "gemini").toLowerCase();
+        const apiKey = (body.apiKey || req.headers.get("x-llm-api-key") || "").trim();
+        const model = (body.model || req.headers.get("x-llm-model") || "").trim() || undefined;
+
+        if (rawProvider !== "gemini" && rawProvider !== "openai" && rawProvider !== "anthropic") {
+          return Response.json(
+            { ok: false, error: "Unsupported provider.", code: "INVALID_INPUT" },
+            { status: 400, headers: corsHeaders }
+          );
+        }
+
+        if (!apiKey) {
+          return Response.json(
+            { ok: false, error: "API key is required.", code: "INVALID_INPUT" },
+            { status: 400, headers: corsHeaders }
+          );
+        }
+
+        const provider = rawProvider as LlmProviderName;
+        const resolvedModel = model || getDefaultModelForProvider(provider);
+        const adapter = createAdapterForProvider(provider, apiKey, resolvedModel);
+
+        await adapter.generateJson({
+          systemPrompt: 'Respond ONLY with valid JSON: {"ok": true}',
+          notes: "ping"
+        });
+
+        return Response.json(
+          { ok: true, provider, model: resolvedModel },
+          { headers: corsHeaders }
+        );
+      } catch (err) {
+        if (err instanceof LlmProviderError) {
+          return Response.json(
+            { ok: false, error: err.message, code: err.reason },
+            { status: err.status || 502, headers: corsHeaders }
+          );
+        }
+        return Response.json(
+          { ok: false, error: "Connection test failed.", code: "ERROR" },
+          { status: 502, headers: corsHeaders }
+        );
+      }
     }
 
     // Main notes processing endpoint
@@ -408,7 +472,15 @@ const server = Bun.serve({
           );
         }
 
-        const llmAdapter = resolveLlmAdapter(body.apiKey);
+        const byokProvider = req.headers.get("x-llm-provider") || undefined;
+        const byokApiKey = req.headers.get("x-llm-api-key") || undefined;
+        const byokModel = req.headers.get("x-llm-model") || undefined;
+
+        const llmAdapter = resolveLlmAdapter(body.apiKey, {
+          provider: byokProvider,
+          apiKey: byokApiKey,
+          model: byokModel
+        });
         const hasActiveApiKey = Boolean(llmAdapter);
 
         if (hasImage && !hasActiveApiKey && !notes) {

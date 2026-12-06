@@ -11,6 +11,7 @@ interface NoteInputAreaProps {
   notes: string;
   setNotes: React.Dispatch<React.SetStateAction<string>>;
   aiEnabled: boolean;
+  appMode: "demo" | "production";
   imageBase64: string | null;
   imageMimeType: SupportedImageMimeType | null;
   onImageChange: (base64: string | null, mimeType: SupportedImageMimeType | null) => void;
@@ -24,6 +25,7 @@ export const NoteInputArea: React.FC<NoteInputAreaProps> = ({
   notes,
   setNotes,
   aiEnabled,
+  appMode,
   imageBase64,
   imageMimeType,
   onImageChange,
@@ -417,7 +419,9 @@ export const NoteInputArea: React.FC<NoteInputAreaProps> = ({
             }`}
             title={
               !aiEnabled
-                ? "Attach Image requires AI Mode (set API key in .env)"
+                ? appMode === "production"
+                  ? "Attach Image requires AI Mode — add your API key in AI Settings"
+                  : "Attach Image requires AI Mode (set API key in .env)"
                 : "Upload whiteboard photo or chat screenshot (PNG, JPEG, WEBP, max 4MB)"
             }
           >

@@ -1,7 +1,12 @@
 import React from "react";
-import { Calendar, Sparkles, Terminal } from "lucide-react";
+import { Calendar, Settings } from "lucide-react";
 
-export const Header: React.FC = () => {
+interface HeaderProps {
+  aiEnabled: boolean;
+  onOpenAiSettings: () => void;
+}
+
+export const Header: React.FC<HeaderProps> = ({ aiEnabled, onOpenAiSettings }) => {
   return (
     <header className="border-b border-zinc-800/80 bg-zinc-950/70 backdrop-blur-md sticky top-0 z-40">
       <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
@@ -15,7 +20,7 @@ export const Header: React.FC = () => {
                 Chaos-to-Calendar
               </span>
               <span className="text-[10px] font-mono font-medium px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-                PoC v0.1
+                v2.0
               </span>
             </div>
             <p className="text-xs text-zinc-400 hidden sm:block">
@@ -24,11 +29,26 @@ export const Header: React.FC = () => {
           </div>
         </div>
 
-        <div className="flex items-center space-x-3">
-          <div className="flex items-center space-x-1.5 px-2.5 py-1 rounded-md bg-zinc-900 border border-zinc-800 text-xs text-zinc-300">
+        <div className="flex items-center space-x-2.5">
+          <div className="hidden sm:flex items-center space-x-1.5 px-2.5 py-1 rounded-md bg-zinc-900 border border-zinc-800 text-xs text-zinc-300">
             <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
             <span className="font-mono text-[11px]">Client-side .ICS</span>
           </div>
+
+          <button
+            type="button"
+            onClick={onOpenAiSettings}
+            className="flex items-center space-x-1.5 px-2.5 py-1.5 rounded-md bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 hover:border-zinc-700 text-xs text-zinc-200 transition-colors cursor-pointer"
+            title="Configure Bring Your Own Key (BYOK) AI settings"
+          >
+            <span
+              className={`w-2 h-2 rounded-full ${
+                aiEnabled ? "bg-emerald-400" : "bg-zinc-600"
+              }`}
+            />
+            <Settings className="w-3.5 h-3.5 text-zinc-400" />
+            <span className="font-medium text-[11px]">AI Settings</span>
+          </button>
         </div>
       </div>
     </header>

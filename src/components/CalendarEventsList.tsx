@@ -316,39 +316,38 @@ export const CalendarEventsList: React.FC<CalendarEventsListProps> = ({
                       </div>
                     ) : (
                       <>
-                        <div className="flex items-center space-x-2">
-                          <span
-                            onClick={() => startEditingEvent(event)}
-                            title="Click to edit event"
-                            className="text-xs font-semibold text-zinc-100 cursor-text hover:text-white"
-                          >
-                            {event.title}
-                          </span>
-                          {isDeadline && (
-                            <span className="text-[9px] font-mono font-medium px-1.5 py-0.2 rounded bg-rose-500/15 text-rose-400 border border-rose-500/30">
-                              DEADLINE
-                            </span>
-                          )}
+                        <div
+                          onClick={() => startEditingEvent(event)}
+                          title="Click to edit event"
+                          className="text-xs font-semibold text-zinc-100 cursor-text hover:text-white leading-snug"
+                        >
+                          {isDeadline ? event.title.replace(/^\[Deadline\]\s*/i, "") : event.title}
                         </div>
 
                         <div
                           onClick={() => startEditingEvent(event)}
                           title="Click to edit start time or duration"
-                          className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-zinc-400 font-mono cursor-pointer hover:text-zinc-300"
+                          className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] text-zinc-400 font-mono cursor-pointer hover:text-zinc-300"
                         >
-                          <span className="flex items-center space-x-1 text-cyan-300/90">
+                          <span className="flex items-center space-x-1 text-cyan-300/90 whitespace-nowrap">
                             <Calendar className="w-3 h-3" />
                             <span>{dateStr}</span>
                           </span>
 
-                          <span className="flex items-center space-x-1 text-zinc-400">
+                          <span className="flex items-center space-x-1 text-zinc-400 whitespace-nowrap">
                             <Clock className="w-3 h-3" />
                             <span>{timeStr}</span>
                           </span>
 
-                          <span className="px-1.5 py-0.2 rounded bg-zinc-850 text-zinc-400 text-[10px]">
+                          <span className="px-1.5 py-0.5 rounded bg-zinc-850 text-zinc-400 text-[10px] whitespace-nowrap">
                             {event.isAllDay ? "All Day" : `${event.durationMinutes}m`}
                           </span>
+
+                          {isDeadline && (
+                            <span className="text-[9px] font-mono font-semibold px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-400 border border-rose-500/30 whitespace-nowrap leading-none">
+                              DEADLINE
+                            </span>
+                          )}
                         </div>
                       </>
                     )}

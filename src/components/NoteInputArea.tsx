@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from "react";
-import { Sparkles, FileText, ArrowRight, AlertCircle, ChevronDown, Check, MessageSquare, Terminal, Mic, MicOff, Square, ImagePlus, X, Zap, RotateCcw } from "lucide-react";
+import { Sparkles, FileText, ArrowRight, AlertCircle, ChevronDown, Check, MessageSquare, Terminal, Mic, MicOff, Square, ImagePlus, X, Zap, RotateCcw, Briefcase, Receipt } from "lucide-react";
 import { SAMPLE_PRESETS, SamplePreset } from "../utils/samples";
 
 export type SupportedImageMimeType = "image/png" | "image/jpeg" | "image/webp";
@@ -281,8 +281,10 @@ export const NoteInputArea: React.FC<NoteInputAreaProps> = ({
 
   const getPresetIcon = (id: string) => {
     switch (id) {
-      case "messy-chat":
-        return <MessageSquare className="w-3.5 h-3.5 text-cyan-400" />;
+      case "client-sales":
+        return <Briefcase className="w-3.5 h-3.5 text-cyan-400" />;
+      case "personal-ops":
+        return <Receipt className="w-3.5 h-3.5 text-emerald-400" />;
       case "brain-dump":
         return <Mic className="w-3.5 h-3.5 text-amber-400" />;
       case "engineering-sync":

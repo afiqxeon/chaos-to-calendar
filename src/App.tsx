@@ -8,6 +8,7 @@ import { JudgeGuideModal } from "./components/JudgeGuideModal";
 import { ConfirmModal, ConfirmModalVariant } from "./components/ConfirmModal";
 import { AiSettings, clearAiSettings, loadAiSettings, saveAiSettings } from "./lib/aiSettings";
 import { buildInteractiveDemoScenario, DEMO_NOTES } from "./lib/demoScenario";
+import { SAMPLE_PRESETS } from "./utils/samples";
 import { ActionTask, CalendarEvent } from "./types";
 import { scrubPii, restorePii } from "./utils/privacy";
 import { ParsedEvent, parseExistingIcs, detectConflicts, findNextFreeSlot } from "./utils/conflict";
@@ -50,6 +51,10 @@ export const App: React.FC = () => {
   const hasResults =
     hasProcessed || tasks.length > 0 || events.length > 0 || existingEvents.length > 0;
   const hasWorkspaceData = Boolean(notes.trim() || imageBase64 || hasResults);
+  const isUnmodifiedSample = SAMPLE_PRESETS.some(preset => preset.content === notes);
+  const hasCustomOrProcessedWork = Boolean(
+    hasResults || imageBase64 || (notes.trim() && !isUnmodifiedSample)
+  );
 
   useEffect(() => {
     let active = true;
@@ -147,7 +152,7 @@ export const App: React.FC = () => {
       setNotes(sampleText);
     };
 
-    if (!hasWorkspaceData) {
+    if (!hasCustomOrProcessedWork) {
       execute();
       return;
     }
@@ -241,7 +246,7 @@ export const App: React.FC = () => {
   };
 
   const handleTryDemo = () => {
-    if (!hasWorkspaceData) {
+    if (!hasCustomOrProcessedWork) {
       executeTryDemo();
       return;
     }

@@ -26,10 +26,10 @@ function atLocalTime(day: Date, hours: number, minutes: number): Date {
 
 export const DEMO_NOTES = [
   "Sprint & Client Sync Notes:",
-  "- Architecture review with client@acme.io tomorrow at 9:00 AM (30m) — urgent blocker check.",
+  "- Fix urgent auth blocker & host architecture review with client@acme.io (+1-555-014-8920) tomorrow at 9:00 AM.",
   "- Sprint API integration sync tomorrow at 2:00 PM.",
   "- Send Q4 integration proposal to client@acme.io due next workday 5:00 PM.",
-  "- Clean up deprecated webhook logs in staging."
+  "- Clean up deprecated webhook logs and update docs in staging."
 ].join("\n");
 
 /**
@@ -60,11 +60,11 @@ export function buildInteractiveDemoScenario(now = new Date()): InteractiveDemoS
 
   return {
     notes,
-    piiMaskedCount: 1,
+    piiMaskedCount: 2,
     tasks: [
       {
         id: "demo-task-1",
-        title: "Host architecture review with client@acme.io (blocker check)",
+        title: "Fix urgent auth blocker & host review with client@acme.io (+1-555-014-8920)",
         priority: "High",
         reasoning: "Urgent timeline & external client dependency"
       },
@@ -76,7 +76,7 @@ export function buildInteractiveDemoScenario(now = new Date()): InteractiveDemoS
       },
       {
         id: "demo-task-3",
-        title: "Clean up deprecated webhook logs in staging",
+        title: "Clean up deprecated webhook logs and update docs in staging",
         priority: "Low",
         reasoning: "Maintenance backlog item"
       }
@@ -91,7 +91,7 @@ export function buildInteractiveDemoScenario(now = new Date()): InteractiveDemoS
         durationMinutes: 30,
         type: "meeting",
         location: "Google Meet",
-        description: "Review API milestones with client@acme.io"
+        description: "Review API milestones with client@acme.io (+1-555-014-8920)"
       },
       {
         id: "demo-evt-2",

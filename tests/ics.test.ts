@@ -1,5 +1,5 @@
 import { describe, it, expect } from "bun:test";
-import { buildGoogleCalendarUrl, buildIcsContent, escapeIcsText, formatIcsUtc, formatIcsDate } from "../src/utils/ics";
+import { buildGoogleCalendarUrl, buildOutlookWebUrl, buildIcsContent, escapeIcsText, formatIcsUtc, formatIcsDate } from "../src/utils/ics";
 import { CalendarEvent } from "../src/types";
 
 describe("RFC 5545 Calendar Generation Verification", () => {
@@ -155,6 +155,30 @@ describe("RFC 5545 Calendar Generation Verification", () => {
 
     const url2 = new URL(buildGoogleCalendarUrl(eventMissingEnd));
     expect(url2.searchParams.get("dates")).toBe("20261027T140000Z/20261027T150000Z");
+  });
+
+  it("builds a Zero-OAuth Outlook Web compose URL with ISO 8601 UTC dates and restored details", () => {
+    const event: CalendarEvent = {
+      id: "outlook-1",
+      title: "Vendor Onboarding & Sync",
+      startIso: "2026-12-10T04:00:00.000Z",
+      endIso: "2026-12-10T04:30:00.000Z",
+      isAllDay: false,
+      durationMinutes: 30,
+      description: "Contact billing@vendor-demo.io or +1-555-013-7701",
+      location: "Zoom",
+      type: "meeting"
+    };
+
+    const url = new URL(buildOutlookWebUrl(event));
+    expect(url.origin + url.pathname).toBe("https://outlook.live.com/calendar/0/deeplink/compose");
+    expect(url.searchParams.get("path")).toBe("/calendar/action/compose");
+    expect(url.searchParams.get("rru")).toBe("addevent");
+    expect(url.searchParams.get("subject")).toBe("Vendor Onboarding & Sync");
+    expect(url.searchParams.get("startdt")).toBe("2026-12-10T04:00:00.000Z");
+    expect(url.searchParams.get("enddt")).toBe("2026-12-10T04:30:00.000Z");
+    expect(url.searchParams.get("body")).toBe("Contact billing@vendor-demo.io or +1-555-013-7701");
+    expect(url.searchParams.get("location")).toBe("Zoom");
   });
 });
 

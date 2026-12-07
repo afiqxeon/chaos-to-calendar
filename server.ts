@@ -559,6 +559,9 @@ RULES FOR CALENDAR EVENTS:
    - For timed events: output full ISO 8601 strings in UTC (e.g. "2026-10-26T10:00:00.000Z").
 2. DO NOT create calendar events out of document titles or general meeting headers.
 
+PRIVACY PLACEHOLDER RULE:
+IMPORTANT: The input may contain privacy placeholders like [EMAIL_1], [PHONE_1], [SECRET_1], etc. You MUST preserve these exact placeholder tokens verbatim inside the relevant event "description" (and task "reasoning" or "title" when contact info is mentioned). Do NOT omit, alter, or strip them.
+
 OUTPUT FORMAT: Respond ONLY with a valid JSON object matching this schema with NO markdown codeblocks or extra text:
 {
   "tasks": [

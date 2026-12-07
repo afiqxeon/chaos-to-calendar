@@ -1,7 +1,7 @@
-import React, { useRef, useState } from "react";
-import { Calendar, Download, Clock, MapPin, CalendarDays, AlertTriangle, CalendarCheck2, X, ArrowRightCircle, Pencil, Check, ExternalLink } from "lucide-react";
+import React, { useEffect, useRef, useState } from "react";
+import { Calendar, Download, Clock, MapPin, CalendarDays, AlertTriangle, CalendarCheck2, X, ArrowRightCircle, Pencil, Check, ExternalLink, CalendarPlus, ChevronDown } from "lucide-react";
 import { CalendarEvent } from "../types";
-import { buildGoogleCalendarUrl, downloadIcs } from "../utils/ics";
+import { buildGoogleCalendarUrl, buildOutlookWebUrl, downloadIcs } from "../utils/ics";
 import { ConflictInfo, ParsedEvent } from "../utils/conflict";
 import { ConflictMiniTimeline } from "./ConflictMiniTimeline";
 
@@ -47,6 +47,31 @@ export const CalendarEventsList: React.FC<CalendarEventsListProps> = ({
   const [draftTitle, setDraftTitle] = useState<string>("");
   const [draftTime, setDraftTime] = useState<string>("09:00");
   const [draftDuration, setDraftDuration] = useState<number>(30);
+  const [openMenuEventId, setOpenMenuEventId] = useState<string | null>(null);
+  const menuContainerRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!openMenuEventId) return;
+
+    const handleOutsideClick = (e: MouseEvent) => {
+      if (menuContainerRef.current && !menuContainerRef.current.contains(e.target as Node)) {
+        setOpenMenuEventId(null);
+      }
+    };
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setOpenMenuEventId(null);
+      }
+    };
+
+    document.addEventListener("mousedown", handleOutsideClick);
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", handleOutsideClick);
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [openMenuEventId]);
 
   const startEditingEvent = (event: CalendarEvent) => {
     setEditingEventId(event.id);
@@ -166,16 +191,18 @@ export const CalendarEventsList: React.FC<CalendarEventsListProps> = ({
       onDragLeave={() => setIsDraggingIcs(false)}
       onDrop={handleDropIcs}
     >
-      <div className="flex flex-wrap items-center justify-between gap-2 pb-3.5 mb-3.5 border-b border-zinc-800/70">
+      <div className="flex flex-col gap-3 pb-3.5 mb-3.5 border-b border-zinc-800/70">
         <div className="flex items-center space-x-2">
-          <Calendar className="w-4 h-4 text-cyan-400" />
-          <h3 className="text-sm font-semibold text-zinc-100">Detected Calendar Events</h3>
+          <Calendar className="w-4 h-4 text-cyan-400 flex-shrink-0" />
+          <h3 className="text-sm font-semibold text-zinc-100 whitespace-nowrap">
+            Detected Calendar Events
+          </h3>
           <span className="text-xs font-mono font-medium px-2 py-0.5 rounded-full bg-zinc-800 text-zinc-300">
             {events.length}
           </span>
         </div>
 
-        <div className="grid grid-cols-2 gap-2 w-full sm:flex sm:items-center sm:w-auto">
+        <div className="flex items-center gap-2">
           <input
             ref={icsInputRef}
             type="file"
@@ -185,7 +212,7 @@ export const CalendarEventsList: React.FC<CalendarEventsListProps> = ({
           />
 
           {existingEventsCount > 0 ? (
-            <div className="flex items-center justify-center space-x-1.5 text-[11px] font-mono px-2.5 py-2 sm:py-1 rounded-lg bg-zinc-800/90 border border-zinc-700 text-zinc-300 whitespace-nowrap">
+            <div className="flex-1 sm:flex-none flex items-center justify-center space-x-1.5 text-[11px] font-mono px-2.5 py-2 sm:py-1 rounded-lg bg-zinc-800/90 border border-zinc-700 text-zinc-300 whitespace-nowrap">
               <CalendarCheck2 className="w-3.5 h-3.5 text-emerald-400 flex-shrink-0" />
               <span>{existingEventsCount} loaded</span>
               <button
@@ -201,7 +228,7 @@ export const CalendarEventsList: React.FC<CalendarEventsListProps> = ({
             <button
               type="button"
               onClick={() => icsInputRef.current?.click()}
-              className="flex items-center justify-center space-x-1.5 text-xs font-medium px-2.5 py-2 sm:py-1.5 rounded-lg bg-zinc-800/80 hover:bg-zinc-800 text-zinc-300 hover:text-zinc-100 border border-zinc-700/80 transition-all cursor-pointer whitespace-nowrap"
+              className="flex-1 sm:flex-none flex items-center justify-center space-x-1.5 text-xs font-medium px-2.5 py-2 sm:py-1.5 rounded-lg bg-zinc-800/80 hover:bg-zinc-800 text-zinc-300 hover:text-zinc-100 border border-zinc-700/80 transition-all cursor-pointer whitespace-nowrap"
               title="Upload or drop your existing .ics calendar file locally to check schedule conflicts"
             >
               <CalendarCheck2 className="w-3.5 h-3.5 text-amber-400 flex-shrink-0" />
@@ -213,7 +240,7 @@ export const CalendarEventsList: React.FC<CalendarEventsListProps> = ({
             <button
               type="button"
               onClick={handleExportAll}
-              className="flex items-center justify-center space-x-1.5 text-xs font-medium px-3 py-2 sm:py-1.5 rounded-lg bg-cyan-600/15 hover:bg-cyan-600/25 text-cyan-300 hover:text-cyan-200 border border-cyan-500/30 transition-all cursor-pointer shadow-sm whitespace-nowrap"
+              className="flex-1 sm:flex-none flex items-center justify-center space-x-1.5 text-xs font-medium px-3 py-2 sm:py-1.5 rounded-lg bg-cyan-600/15 hover:bg-cyan-600/25 text-cyan-300 hover:text-cyan-200 border border-cyan-500/30 transition-all cursor-pointer shadow-sm whitespace-nowrap"
               title="Download all events into a single .ics calendar file"
             >
               <Download className="w-3.5 h-3.5 flex-shrink-0" />
@@ -246,10 +273,14 @@ export const CalendarEventsList: React.FC<CalendarEventsListProps> = ({
               existingEvents.length > 0 &&
               (hasConflict || resolvedEventIds.has(event.id));
 
+            const cardKey = event.id || String(idx);
+            const isMenuOpen = openMenuEventId === cardKey;
+            const openUpwards = idx === events.length - 1 && events.length > 1;
+
             return (
               <div
-                key={event.id || idx}
-                className={`p-3.5 rounded-lg border transition-all ${
+                key={cardKey}
+                className={`relative overflow-visible flex flex-col gap-2.5 p-3.5 rounded-lg border transition-all ${
                   hasConflict
                     ? "bg-amber-950/20 border-amber-500/50 hover:border-amber-400/70"
                     : isDeadline
@@ -257,173 +288,231 @@ export const CalendarEventsList: React.FC<CalendarEventsListProps> = ({
                     : "bg-zinc-950/80 border-zinc-800 hover:border-zinc-700"
                 }`}
               >
-                <div className="flex items-start justify-between gap-3">
-                  <div className="space-y-1 flex-1 min-w-0">
-                    {isEditing ? (
-                      <div className="space-y-2 p-2.5 rounded-lg bg-zinc-900/90 border border-zinc-700">
+                {isEditing ? (
+                  <div className="space-y-2 p-2.5 rounded-lg bg-zinc-900/90 border border-zinc-700">
+                    <input
+                      type="text"
+                      value={draftTitle}
+                      onChange={e => {
+                        setDraftTitle(e.target.value);
+                        applyEventUpdate(event, e.target.value, draftTime, draftDuration);
+                      }}
+                      placeholder="Event title"
+                      className="w-full bg-zinc-950 border border-zinc-700 focus:border-cyan-500/60 rounded px-2.5 py-1 text-xs text-zinc-100 focus:outline-none"
+                    />
+                    {!event.isAllDay && (
+                      <div className="flex flex-wrap items-center gap-2">
                         <input
-                          type="text"
-                          value={draftTitle}
+                          type="time"
+                          value={draftTime}
                           onChange={e => {
-                            setDraftTitle(e.target.value);
-                            applyEventUpdate(event, e.target.value, draftTime, draftDuration);
+                            setDraftTime(e.target.value);
+                            applyEventUpdate(event, draftTitle, e.target.value, draftDuration);
                           }}
-                          placeholder="Event title"
-                          className="w-full bg-zinc-950 border border-zinc-700 focus:border-cyan-500/60 rounded px-2.5 py-1 text-xs text-zinc-100 focus:outline-none"
+                          className="bg-zinc-950 border border-zinc-700 focus:border-cyan-500/60 rounded px-2 py-1 text-[11px] font-mono text-zinc-100 focus:outline-none"
                         />
-                        {!event.isAllDay && (
-                          <div className="flex flex-wrap items-center gap-2">
-                            <input
-                              type="time"
-                              value={draftTime}
-                              onChange={e => {
-                                setDraftTime(e.target.value);
-                                applyEventUpdate(event, draftTitle, e.target.value, draftDuration);
+                        <div className="flex items-center space-x-1">
+                          {DURATION_OPTIONS.map(mins => (
+                            <button
+                              key={mins}
+                              type="button"
+                              onClick={() => {
+                                setDraftDuration(mins);
+                                applyEventUpdate(event, draftTitle, draftTime, mins);
                               }}
-                              className="bg-zinc-950 border border-zinc-700 focus:border-cyan-500/60 rounded px-2 py-1 text-[11px] font-mono text-zinc-100 focus:outline-none"
-                            />
-                            <div className="flex items-center space-x-1">
-                              {DURATION_OPTIONS.map(mins => (
-                                <button
-                                  key={mins}
-                                  type="button"
-                                  onClick={() => {
-                                    setDraftDuration(mins);
-                                    applyEventUpdate(event, draftTitle, draftTime, mins);
-                                  }}
-                                  className={`px-2 py-0.5 rounded text-[10px] font-mono border cursor-pointer transition-colors ${
-                                    draftDuration === mins
-                                      ? "bg-cyan-500/20 text-cyan-300 border-cyan-500/50"
-                                      : "bg-zinc-950 text-zinc-400 border-zinc-800 hover:text-zinc-200"
-                                  }`}
-                                >
-                                  {mins}m
-                                </button>
-                              ))}
-                            </div>
-                          </div>
+                              className={`px-2 py-0.5 rounded text-[10px] font-mono border cursor-pointer transition-colors ${
+                                draftDuration === mins
+                                  ? "bg-cyan-500/20 text-cyan-300 border-cyan-500/50"
+                                  : "bg-zinc-950 text-zinc-400 border-zinc-800 hover:text-zinc-200"
+                              }`}
+                            >
+                              {mins}m
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                    <div className="flex justify-end">
+                      <button
+                        type="button"
+                        onClick={() => setEditingEventId(null)}
+                        className="inline-flex items-center space-x-1 text-[11px] font-medium px-2.5 py-1 rounded bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/40 cursor-pointer"
+                      >
+                        <Check className="w-3 h-3" />
+                        <span>Done</span>
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <>
+                    {/* Top Row: Title, Deadline Badge & Edit Button */}
+                    <div className="flex items-start justify-between gap-2">
+                      <div
+                        onClick={() => startEditingEvent(event)}
+                        title="Click to edit event"
+                        className="flex-1 min-w-0 font-semibold text-sm sm:text-base text-zinc-100 cursor-text hover:text-white leading-snug"
+                      >
+                        {isDeadline ? event.title.replace(/^\[Deadline\]\s*/i, "") : event.title}
+                      </div>
+
+                      <div className="flex items-center gap-2 shrink-0">
+                        {isDeadline && (
+                          <span className="text-[10px] font-mono font-semibold px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-400 border border-rose-500/30 whitespace-nowrap leading-none">
+                            DEADLINE
+                          </span>
                         )}
-                        <div className="flex justify-end">
-                          <button
-                            type="button"
-                            onClick={() => setEditingEventId(null)}
-                            className="inline-flex items-center space-x-1 text-[11px] font-medium px-2.5 py-1 rounded bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/40 cursor-pointer"
-                          >
-                            <Check className="w-3 h-3" />
-                            <span>Done</span>
-                          </button>
-                        </div>
-                      </div>
-                    ) : (
-                      <>
-                        <div
-                          onClick={() => startEditingEvent(event)}
-                          title="Click to edit event"
-                          className="text-xs font-semibold text-zinc-100 cursor-text hover:text-white leading-snug"
-                        >
-                          {isDeadline ? event.title.replace(/^\[Deadline\]\s*/i, "") : event.title}
-                        </div>
 
-                        <div
-                          onClick={() => startEditingEvent(event)}
-                          title="Click to edit start time or duration"
-                          className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] text-zinc-400 font-mono cursor-pointer hover:text-zinc-300"
-                        >
-                          <span className="flex items-center space-x-1 text-cyan-300/90 whitespace-nowrap">
-                            <Calendar className="w-3 h-3" />
-                            <span>{dateStr}</span>
-                          </span>
-
-                          <span className="flex items-center space-x-1 text-zinc-400 whitespace-nowrap">
-                            <Clock className="w-3 h-3" />
-                            <span>{timeStr}</span>
-                          </span>
-
-                          <span className="px-1.5 py-0.5 rounded bg-zinc-850 text-zinc-400 text-[10px] whitespace-nowrap">
-                            {event.isAllDay ? "All Day" : `${event.durationMinutes}m`}
-                          </span>
-
-                          {isDeadline && (
-                            <span className="text-[9px] font-mono font-semibold px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-400 border border-rose-500/30 whitespace-nowrap leading-none">
-                              DEADLINE
-                            </span>
-                          )}
-                        </div>
-                      </>
-                    )}
-
-                    {event.location && (
-                      <div className="flex items-center space-x-1 text-[11px] text-zinc-400 pt-0.5">
-                        <MapPin className="w-3 h-3 text-zinc-500" />
-                        <span>{event.location}</span>
-                      </div>
-                    )}
-
-                    {hasConflict && (
-                      <div className="mt-2 p-2 rounded-md bg-amber-500/10 border border-amber-500/30 space-y-1.5">
-                        <div className="flex items-start space-x-1.5 text-[11px] text-amber-300">
-                          <AlertTriangle className="w-3.5 h-3.5 text-amber-400 flex-shrink-0 mt-0.5" />
-                          <span>
-                            Conflicts with:{" "}
-                            <strong className="font-semibold">
-                              {eventConflicts.map(c => c.summary).join(", ")}
-                            </strong>
-                          </span>
-                        </div>
                         <button
                           type="button"
-                          onClick={() => onMoveToNextFreeSlot(event.id)}
-                          className="inline-flex items-center space-x-1 text-[11px] font-medium px-2.5 py-1 rounded bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-400/40 transition-colors cursor-pointer"
+                          onClick={() => startEditingEvent(event)}
+                          className="p-1.5 rounded-md border bg-zinc-900 text-zinc-400 hover:text-zinc-200 border-zinc-700/80 transition-colors cursor-pointer"
+                          title="Edit event title, time, or duration"
+                          aria-label="Edit event"
                         >
-                          <ArrowRightCircle className="w-3 h-3" />
-                          <span>Move to Next Free Slot</span>
+                          <Pencil className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Middle Row: Date, Time & Duration */}
+                    <div
+                      onClick={() => startEditingEvent(event)}
+                      title="Click to edit start time or duration"
+                      className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-zinc-400 font-mono cursor-pointer hover:text-zinc-300"
+                    >
+                      <span className="flex items-center space-x-1 text-cyan-300/90 whitespace-nowrap">
+                        <Calendar className="w-3.5 h-3.5" />
+                        <span>{dateStr}</span>
+                      </span>
+
+                      <span className="flex items-center space-x-1 text-zinc-400 whitespace-nowrap">
+                        <Clock className="w-3.5 h-3.5" />
+                        <span>{timeStr}</span>
+                      </span>
+
+                      <span className="px-1.5 py-0.5 rounded bg-zinc-850 text-zinc-400 text-[11px] whitespace-nowrap">
+                        {event.isAllDay ? "All Day" : `${event.durationMinutes}m`}
+                      </span>
+                    </div>
+
+                    {/* Description Row (Full-Width) */}
+                    {event.description?.trim() && (
+                      <p className="text-xs text-zinc-400 leading-relaxed break-words line-clamp-3">
+                        {event.description}
+                      </p>
+                    )}
+                  </>
+                )}
+
+                {event.location && (
+                  <div className="flex items-center space-x-1 text-xs text-zinc-400">
+                    <MapPin className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
+                    <span className="break-words">{event.location}</span>
+                  </div>
+                )}
+
+                {hasConflict && (
+                  <div className="p-2 rounded-md bg-amber-500/10 border border-amber-500/30 space-y-1.5">
+                    <div className="flex items-start space-x-1.5 text-[11px] text-amber-300">
+                      <AlertTriangle className="w-3.5 h-3.5 text-amber-400 flex-shrink-0 mt-0.5" />
+                      <span>
+                        Conflicts with:{" "}
+                        <strong className="font-semibold">
+                          {eventConflicts.map(c => c.summary).join(", ")}
+                        </strong>
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => onMoveToNextFreeSlot(event.id)}
+                      className="inline-flex items-center space-x-1 text-[11px] font-medium px-2.5 py-1 rounded bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-400/40 transition-colors cursor-pointer"
+                    >
+                      <ArrowRightCircle className="w-3 h-3" />
+                      <span>Move to Next Free Slot</span>
+                    </button>
+                  </div>
+                )}
+
+                {showTimeline && (
+                  <ConflictMiniTimeline
+                    event={event}
+                    existingEvents={existingEvents}
+                    hasConflict={hasConflict}
+                  />
+                )}
+
+                {/* Bottom Row: Add to Calendar Dropdown */}
+                <div className="pt-2.5 mt-0.5 border-t border-zinc-800/80 flex items-center sm:justify-end">
+                  <div
+                    ref={isMenuOpen ? menuContainerRef : undefined}
+                    className="relative w-full sm:w-auto"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setOpenMenuEventId(isMenuOpen ? null : cardKey)}
+                      aria-expanded={isMenuOpen}
+                      aria-haspopup="menu"
+                      className="w-full sm:w-auto flex items-center justify-center space-x-2 text-xs font-medium text-zinc-100 hover:text-cyan-200 bg-zinc-900 hover:bg-zinc-800 border border-zinc-700/80 hover:border-cyan-500/40 px-3.5 py-2 sm:py-1.5 rounded-lg transition-all cursor-pointer shadow-sm whitespace-nowrap"
+                    >
+                      <CalendarPlus className="w-3.5 h-3.5 text-cyan-400" />
+                      <span>Add to Calendar</span>
+                      <ChevronDown
+                        className={`w-3.5 h-3.5 text-zinc-400 transition-transform ${
+                          isMenuOpen ? "rotate-180" : ""
+                        }`}
+                      />
+                    </button>
+
+                    {isMenuOpen && (
+                      <div
+                        role="menu"
+                        className={`absolute right-0 ${
+                          openUpwards ? "bottom-full mb-1.5" : "top-full mt-1.5"
+                        } w-full sm:w-56 bg-zinc-900 border border-zinc-700/80 rounded-xl shadow-2xl p-1.5 z-20 space-y-0.5`}
+                      >
+                        <a
+                          role="menuitem"
+                          href={buildGoogleCalendarUrl(event)}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          onClick={() => setOpenMenuEventId(null)}
+                          className="flex items-center justify-between px-3 py-2 rounded-lg text-xs text-zinc-200 hover:text-cyan-300 hover:bg-zinc-800/90 transition-colors"
+                        >
+                          <span className="font-medium">Google Calendar</span>
+                          <ExternalLink className="w-3.5 h-3.5 text-cyan-400" />
+                        </a>
+
+                        <a
+                          role="menuitem"
+                          href={buildOutlookWebUrl(event)}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          onClick={() => setOpenMenuEventId(null)}
+                          className="flex items-center justify-between px-3 py-2 rounded-lg text-xs text-zinc-200 hover:text-sky-300 hover:bg-zinc-800/90 transition-colors"
+                        >
+                          <span className="font-medium">Outlook Web</span>
+                          <ExternalLink className="w-3.5 h-3.5 text-sky-400" />
+                        </a>
+
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setOpenMenuEventId(null);
+                            handleDownloadSingle(event);
+                          }}
+                          className="w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs text-zinc-200 hover:text-emerald-300 hover:bg-zinc-800/90 transition-colors cursor-pointer text-left"
+                        >
+                          <div>
+                            <div className="font-medium">Download .ics</div>
+                            <div className="text-[10px] text-zinc-400">
+                              Apple / Outlook Desktop
+                            </div>
+                          </div>
+                          <Download className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
                         </button>
                       </div>
                     )}
-
-                    {showTimeline && (
-                      <ConflictMiniTimeline
-                        event={event}
-                        existingEvents={existingEvents}
-                        hasConflict={hasConflict}
-                      />
-                    )}
-                  </div>
-
-                  <div className="flex flex-wrap sm:flex-nowrap items-center justify-end gap-1.5 flex-shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => (isEditing ? setEditingEventId(null) : startEditingEvent(event))}
-                      className={`p-1.5 rounded-md border transition-colors cursor-pointer ${
-                        isEditing
-                          ? "bg-cyan-500/20 text-cyan-300 border-cyan-500/40"
-                          : "bg-zinc-900 text-zinc-400 hover:text-zinc-200 border-zinc-700/80"
-                      }`}
-                      title={isEditing ? "Finish editing" : "Edit event title, time, or duration"}
-                    >
-                      <Pencil className="w-3 h-3" />
-                    </button>
-
-                    <a
-                      href={buildGoogleCalendarUrl(event)}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="flex items-center space-x-1 text-xs font-mono text-zinc-300 hover:text-cyan-300 bg-zinc-900 hover:bg-zinc-850 border border-zinc-700/80 hover:border-cyan-500/40 px-2.5 py-1.5 rounded-md transition-all shadow-sm whitespace-nowrap"
-                      title="Open in Google Calendar (Zero-OAuth)"
-                    >
-                      <ExternalLink className="w-3 h-3 text-cyan-400" />
-                      <span>Google Cal</span>
-                    </a>
-
-                    <button
-                      type="button"
-                      onClick={() => handleDownloadSingle(event)}
-                      className="flex items-center space-x-1 text-xs font-mono text-zinc-300 hover:text-emerald-300 bg-zinc-900 hover:bg-zinc-850 border border-zinc-700/80 hover:border-emerald-500/40 px-2.5 py-1.5 rounded-md transition-all cursor-pointer shadow-sm whitespace-nowrap"
-                      title="Download this event as .ics"
-                    >
-                      <Download className="w-3 h-3 text-emerald-400" />
-                      <span>.ics</span>
-                    </button>
                   </div>
                 </div>
               </div>

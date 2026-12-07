@@ -108,27 +108,33 @@ export function downloadIcs(filename: string, events: CalendarEvent[]): void {
   URL.revokeObjectURL(url);
 }
 
+function resolveEventTimeRange(event: CalendarEvent): { startDate: Date; endDate: Date } {
+  const parsedStart = new Date(event.startIso);
+  const startDate = isNaN(parsedStart.getTime()) ? new Date() : parsedStart;
+
+  let endDate = new Date(event.endIso);
+  if (isNaN(endDate.getTime()) || endDate.getTime() <= startDate.getTime()) {
+    const fallbackMs =
+      event.durationMinutes && event.durationMinutes > 0
+        ? event.durationMinutes * 60 * 1000
+        : 60 * 60 * 1000;
+    endDate = new Date(startDate.getTime() + fallbackMs);
+  }
+
+  return { startDate, endDate };
+}
+
 /**
  * Builds a Zero-OAuth Google Calendar event creation URL with UTC YYYYMMDDTHHMMSSZ dates.
  * Defaults to a 1-hour duration if endIso is missing/invalid or not after startIso.
  */
 export function buildGoogleCalendarUrl(event: CalendarEvent): string {
-  const startDate = new Date(event.startIso);
-  const validStart = isNaN(startDate.getTime()) ? new Date() : startDate;
-
-  let endDate = new Date(event.endIso);
-  if (isNaN(endDate.getTime()) || endDate.getTime() <= validStart.getTime()) {
-    const fallbackMs =
-      event.durationMinutes && event.durationMinutes > 0
-        ? event.durationMinutes * 60 * 1000
-        : 60 * 60 * 1000;
-    endDate = new Date(validStart.getTime() + fallbackMs);
-  }
+  const { startDate, endDate } = resolveEventTimeRange(event);
 
   const params = new URLSearchParams({
     action: "TEMPLATE",
     text: event.title,
-    dates: `${formatIcsUtc(validStart)}/${formatIcsUtc(endDate)}`
+    dates: `${formatIcsUtc(startDate)}/${formatIcsUtc(endDate)}`
   });
 
   if (event.description?.trim()) {
@@ -140,5 +146,30 @@ export function buildGoogleCalendarUrl(event: CalendarEvent): string {
   }
 
   return `https://calendar.google.com/calendar/render?${params.toString()}`;
+}
+
+/**
+ * Builds a stateless Zero-OAuth Outlook Web deeplink compose URL with ISO 8601 UTC timestamps.
+ */
+export function buildOutlookWebUrl(event: CalendarEvent): string {
+  const { startDate, endDate } = resolveEventTimeRange(event);
+
+  const params = new URLSearchParams({
+    path: "/calendar/action/compose",
+    rru: "addevent",
+    subject: event.title,
+    startdt: startDate.toISOString(),
+    enddt: endDate.toISOString()
+  });
+
+  if (event.description?.trim()) {
+    params.set("body", event.description.trim());
+  }
+
+  if (event.location?.trim()) {
+    params.set("location", event.location.trim());
+  }
+
+  return `https://outlook.live.com/calendar/0/deeplink/compose?${params.toString()}`;
 }
 

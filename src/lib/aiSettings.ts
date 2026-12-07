@@ -80,3 +80,32 @@ export function clearAiSettings(): void {
     window.localStorage.removeItem(AI_SETTINGS_STORAGE_KEY);
   }
 }
+
+export const ICAL_URL_STORAGE_KEY = "chaos_to_calendar_ical_url_v1";
+
+export function loadIcalUrl(): string {
+  if (typeof window === "undefined") return "";
+  try {
+    return window.localStorage.getItem(ICAL_URL_STORAGE_KEY)?.trim() || "";
+  } catch {
+    return "";
+  }
+}
+
+export function saveIcalUrl(url: string): string {
+  const trimmed = url.trim();
+  if (!trimmed) {
+    clearIcalUrl();
+    return "";
+  }
+  if (typeof window !== "undefined") {
+    window.localStorage.setItem(ICAL_URL_STORAGE_KEY, trimmed);
+  }
+  return trimmed;
+}
+
+export function clearIcalUrl(): void {
+  if (typeof window !== "undefined") {
+    window.localStorage.removeItem(ICAL_URL_STORAGE_KEY);
+  }
+}

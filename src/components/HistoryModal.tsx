@@ -106,7 +106,10 @@ export const HistoryModal: React.FC<HistoryModalProps> = ({
                     <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] text-zinc-400 font-mono">
                       <span className="inline-flex items-center space-x-1 text-zinc-400">
                         <Clock className="w-3 h-3" />
-                        <span>{formatRelativeTime(entry.createdAt)}</span>
+                        <span>
+                          {formatRelativeTime(entry.createdAt)}
+                          {entry.updatedAt ? ` • Edited ${formatRelativeTime(entry.updatedAt)}` : ""}
+                        </span>
                       </span>
 
                       <span className="inline-flex items-center space-x-1 text-emerald-400/90">

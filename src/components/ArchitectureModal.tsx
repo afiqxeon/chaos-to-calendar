@@ -92,7 +92,7 @@ export const ArchitectureModal: React.FC<ArchitectureModalProps> = ({
                 <strong className="text-zinc-100">On-Device PII Scrubber:</strong> Emails and phone numbers are masked locally in the browser (<code className="text-cyan-300 font-mono">[EMAIL_1]</code>, <code className="text-cyan-300 font-mono">[PHONE_1]</code>) before text is sent to an LLM, then restored automatically on the client.
               </li>
               <li>
-                <strong className="text-zinc-100">Zero-OAuth &amp; Client-Side .ICS:</strong> Schedule conflict detection and <code className="text-emerald-300 font-mono">.ics</code> file generation run 100% in browser memory with zero calendar login required.
+                <strong className="text-zinc-100">Zero-OAuth &amp; Automatic Conflict Detection:</strong> Internal overlap &amp; Local History conflict detection plus <code className="text-emerald-300 font-mono">.ics</code> generation run 100% in browser memory with zero calendar login. An optional Private iCal URL can be synced via a stateless, SSRF-protected proxy (<code className="text-cyan-300 font-mono">/api/ical-proxy</code>).
               </li>
               <li>
                 <strong className="text-zinc-100">Hybrid BYOK + Offline Fallback:</strong> API keys are stored locally in browser <code className="font-mono text-zinc-200">localStorage</code>; if offline or rate-limited, text notes still process locally via the deterministic Rule Engine.

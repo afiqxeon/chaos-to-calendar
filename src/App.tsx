@@ -7,13 +7,13 @@ import { AiSettingsModal } from "./components/AiSettingsModal";
 import { ArchitectureModal } from "./components/ArchitectureModal";
 import { HistoryModal } from "./components/HistoryModal";
 import { ConfirmModal, ConfirmModalVariant } from "./components/ConfirmModal";
-import { AiSettings, clearAiSettings, loadAiSettings, saveAiSettings } from "./lib/aiSettings";
+import { AiSettings, clearAiSettings, clearIcalUrl, loadAiSettings, loadIcalUrl, saveAiSettings, saveIcalUrl } from "./lib/aiSettings";
 import { buildInteractiveDemoScenario, DEMO_NOTES } from "./lib/demoScenario";
-import { clearHistory, deleteHistoryEntry, HistoryEntry, loadHistory, saveHistoryEntry } from "./lib/history";
+import { clearHistory, deleteHistoryEntry, HistoryEntry, loadHistory, saveHistoryEntry, updateHistoryEntry, updateHistoryResult } from "./lib/history";
 import { SAMPLE_PRESETS } from "./utils/samples";
-import { ActionTask, CalendarEvent } from "./types";
+import { ActionTask, CalendarEvent, ExportAction } from "./types";
 import { scrubPii, restorePii } from "./utils/privacy";
-import { ParsedEvent, parseExistingIcs, detectConflicts, findNextFreeSlot } from "./utils/conflict";
+import { ParsedEvent, parseExistingIcs, detectAllConflicts, findNextFreeSlot } from "./utils/conflict";
 import { AlertCircle, AlertTriangle, CheckCircle2, RefreshCw, Sparkles } from "lucide-react";
 
 type FallbackReason = "OVERLOADED" | "RATE_LIMIT" | "TIMEOUT" | "AUTH_ERROR" | "ERROR";
@@ -49,6 +49,10 @@ export const App: React.FC = () => {
   const [imageMimeType, setImageMimeType] = useState<"image/png" | "image/jpeg" | "image/webp" | null>(null);
   const [piiMaskedCount, setPiiMaskedCount] = useState<number>(0);
   const [existingEvents, setExistingEvents] = useState<ParsedEvent[]>([]);
+  const [icalUrl, setIcalUrl] = useState<string>(() => loadIcalUrl());
+  const [isSyncingIcal, setIsSyncingIcal] = useState<boolean>(false);
+  const [icalSyncWarning, setIcalSyncWarning] = useState<string | null>(null);
+  const [activeHistoryId, setActiveHistoryId] = useState<string | null>(null);
   const [resolvedEventIds, setResolvedEventIds] = useState<Set<string>>(() => new Set());
   const [isInteractiveDemo, setIsInteractiveDemo] = useState<boolean>(false);
   const isDemoUnmodified = isInteractiveDemo && notes === DEMO_NOTES && !imageBase64;
@@ -92,37 +96,93 @@ export const App: React.FC = () => {
     };
   }, []);
 
-  const conflicts = useMemo(
-    () => detectConflicts(events, existingEvents),
-    [events, existingEvents]
+  const { conflicts, competingEventsById, totalConflicts, syncedExternalEventIds } = useMemo(
+    () =>
+      detectAllConflicts(events, {
+        historyEntries: historyEntries.map(h => ({ id: h.id, events: h.result.events })),
+        activeHistoryId,
+        externalEvents: existingEvents
+      }),
+    [events, historyEntries, activeHistoryId, existingEvents]
   );
 
-  const handleUploadExistingIcs = (icsText: string) => {
-    setExistingEvents(parseExistingIcs(icsText));
-  };
+  const syncExternalIcalEvents = async (targetUrl: string) => {
+    const trimmed = targetUrl.trim();
+    if (!trimmed) {
+      setExistingEvents([]);
+      setIcalSyncWarning(null);
+      return;
+    }
 
-  const handleClearExistingIcs = () => {
-    setExistingEvents([]);
+    setIsSyncingIcal(true);
+    try {
+      const payload = JSON.stringify({ url: trimmed });
+      let res: Response;
+      try {
+        res = await fetch("/api/ical-proxy", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: payload
+        });
+        if (!res.ok && res.status >= 500) {
+          res = await fetch("http://127.0.0.1:3001/api/ical-proxy", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: payload
+          });
+        }
+      } catch {
+        res = await fetch("http://127.0.0.1:3001/api/ical-proxy", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: payload
+        });
+      }
+
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(errData.error || `HTTP ${res.status}`);
+      }
+
+      const data = await res.json();
+      const parsed = parseExistingIcs(typeof data.icsText === "string" ? data.icsText : "").map(
+        evt => ({ ...evt, source: "external" as const })
+      );
+      setExistingEvents(parsed);
+      setIcalSyncWarning(null);
+    } catch {
+      setIcalSyncWarning(
+        "External iCal sync failed (offline or unreachable). Showing Internal & Local History conflicts."
+      );
+    } finally {
+      setIsSyncingIcal(false);
+    }
   };
 
   const handleMoveToNextFreeSlot = (eventId: string) => {
     const target = events.find(evt => evt.id === eventId);
     if (!target) return;
-    const nextSlot = findNextFreeSlot(target, existingEvents);
+    const competing = competingEventsById[eventId] || existingEvents;
+    const nextSlot = findNextFreeSlot(target, competing);
     if (!nextSlot) return;
 
-    setEvents(prev =>
-      prev.map(evt =>
-        evt.id === eventId
-          ? {
-              ...evt,
-              startIso: nextSlot.startIso,
-              endIso: nextSlot.endIso,
-              isAllDay: false
-            }
-          : evt
-      )
+    const nextEvents = events.map(evt =>
+      evt.id === eventId
+        ? {
+            ...evt,
+            startIso: nextSlot.startIso,
+            endIso: nextSlot.endIso,
+            isAllDay: false,
+            addedToCalendar: false,
+            lastExportAction: undefined
+          }
+        : evt
     );
+
+    setEvents(nextEvents);
+    if (activeHistoryId) {
+      setHistoryEntries(updateHistoryResult(activeHistoryId, { tasks, events: nextEvents }));
+    }
     setResolvedEventIds(prev => {
       const next = new Set(prev);
       next.add(eventId);
@@ -134,6 +194,8 @@ export const App: React.FC = () => {
     setTasks([]);
     setEvents([]);
     setExistingEvents([]);
+    setIcalSyncWarning(null);
+    setActiveHistoryId(null);
     setResolvedEventIds(new Set());
     setPiiMaskedCount(0);
     setHasProcessed(false);
@@ -225,9 +287,43 @@ export const App: React.FC = () => {
     eventId: string,
     updates: { title: string; startIso: string; endIso: string; durationMinutes: number }
   ) => {
-    setEvents(prev =>
-      prev.map(evt => (evt.id === eventId ? { ...evt, ...updates } : evt))
+    const nextEvents = events.map(evt =>
+      evt.id === eventId
+        ? { ...evt, ...updates, addedToCalendar: false, lastExportAction: undefined }
+        : evt
     );
+    setEvents(nextEvents);
+    if (activeHistoryId) {
+      setHistoryEntries(updateHistoryResult(activeHistoryId, { tasks, events: nextEvents }));
+    }
+  };
+
+  const handleSetEventExportAction = (eventId: string, action: ExportAction | undefined) => {
+    const nextEvents = events.map(evt =>
+      evt.id === eventId
+        ? {
+            ...evt,
+            lastExportAction: action,
+            ...(action === undefined ? { addedToCalendar: false } : {})
+          }
+        : evt
+    );
+    setEvents(nextEvents);
+    if (activeHistoryId) {
+      setHistoryEntries(
+        updateHistoryEntry(activeHistoryId, { result: { tasks, events: nextEvents } })
+      );
+    }
+  };
+
+  const handleMarkAllExportedIcs = () => {
+    const nextEvents = events.map(evt => ({ ...evt, lastExportAction: "ics" as const }));
+    setEvents(nextEvents);
+    if (activeHistoryId) {
+      setHistoryEntries(
+        updateHistoryEntry(activeHistoryId, { result: { tasks, events: nextEvents } })
+      );
+    }
   };
 
   const executeTryDemo = () => {
@@ -239,6 +335,7 @@ export const App: React.FC = () => {
     setEvents(demo.events);
     setExistingEvents(demo.existingEvents);
     setResolvedEventIds(new Set());
+    setActiveHistoryId(null);
     setPiiMaskedCount(demo.piiMaskedCount);
     setValidationError(null);
     setServerError(null);
@@ -287,7 +384,7 @@ export const App: React.FC = () => {
     });
   };
 
-  const handleProcessNotes = async () => {
+  const processNotes = async (isRetry = false) => {
     const trimmed = notes.trim();
     const words = trimmed ? trimmed.split(/\s+/).length : 0;
 
@@ -366,14 +463,46 @@ export const App: React.FC = () => {
       setFallbackReason(data.fallbackReason || null);
       setHasProcessed(true);
 
-      const updatedHistory = saveHistoryEntry({
-        notes: trimmed || "[Image Note]",
-        result: { tasks: restoredTasks, events: restoredEvents },
-        mode: data.source === "llm" ? "ai" : "offline",
-        provider: data.provider || null,
-        piiCount: maskedCount
-      });
-      setHistoryEntries(updatedHistory);
+      const normalizedNotes = trimmed || "[Image Note]";
+      const nextResult = { tasks: restoredTasks, events: restoredEvents };
+      const nextMode: "ai" | "offline" = data.source === "llm" ? "ai" : "offline";
+      const activeEntry = activeHistoryId
+        ? historyEntries.find(entry => entry.id === activeHistoryId)
+        : undefined;
+      const shouldUpdateActive = Boolean(
+        activeHistoryId && (isRetry || activeEntry?.notes === normalizedNotes)
+      );
+
+      if (shouldUpdateActive && activeHistoryId) {
+        const updatedHistory = updateHistoryEntry(
+          activeHistoryId,
+          {
+            result: nextResult,
+            mode: nextMode,
+            provider: data.provider || null,
+            piiCount: maskedCount
+          },
+          true
+        );
+        setHistoryEntries(updatedHistory);
+      } else {
+        const updatedHistory = saveHistoryEntry({
+          notes: normalizedNotes,
+          result: nextResult,
+          mode: nextMode,
+          provider: data.provider || null,
+          piiCount: maskedCount
+        });
+        setHistoryEntries(updatedHistory);
+        setActiveHistoryId(updatedHistory[0]?.id ?? null);
+      }
+
+      if (icalUrl.trim()) {
+        void syncExternalIcalEvents(icalUrl);
+      } else {
+        setExistingEvents([]);
+        setIcalSyncWarning(null);
+      }
     } catch (err: any) {
       console.error("Processing failed:", err);
       setServerError(err.message || "Failed to process notes. Make sure the local server is running on port 3001.");
@@ -392,8 +521,12 @@ export const App: React.FC = () => {
     setPiiMaskedCount(entry.piiCount);
     setSource(entry.mode === "ai" ? "llm" : "parser");
     setProvider(entry.provider ?? null);
+    setActiveHistoryId(entry.id);
     setHasProcessed(true);
     setIsHistoryOpen(false);
+    if (icalUrl.trim()) {
+      void syncExternalIcalEvents(icalUrl);
+    }
   };
 
   const handleSelectHistoryEntry = (entry: HistoryEntry) => {
@@ -463,6 +596,7 @@ export const App: React.FC = () => {
         onClose={() => setIsSettingsOpen(false)}
         appMode={appMode}
         initialSettings={byokSettings}
+        initialIcalUrl={icalUrl}
         onSave={settings => {
           const saved = saveAiSettings(settings);
           setByokSettings(saved);
@@ -470,6 +604,19 @@ export const App: React.FC = () => {
         onClear={() => {
           clearAiSettings();
           setByokSettings(null);
+        }}
+        onSaveIcalUrl={url => {
+          const saved = saveIcalUrl(url);
+          setIcalUrl(saved);
+          if (saved) {
+            void syncExternalIcalEvents(saved);
+          }
+        }}
+        onClearIcalUrl={() => {
+          clearIcalUrl();
+          setIcalUrl("");
+          setExistingEvents([]);
+          setIcalSyncWarning(null);
         }}
       />
 
@@ -493,7 +640,7 @@ export const App: React.FC = () => {
           imageBase64={imageBase64}
           imageMimeType={imageMimeType}
           onImageChange={handleImageChange}
-          onProcess={handleProcessNotes}
+          onProcess={() => processNotes(false)}
           onTryDemo={handleTryDemo}
           onResetWorkspace={handleResetWorkspace}
           onSelectSample={handleSelectSample}
@@ -516,7 +663,7 @@ export const App: React.FC = () => {
             {serverErrorRetryable && (
               <button
                 type="button"
-                onClick={handleProcessNotes}
+                onClick={() => processNotes(true)}
                 disabled={isLoading}
                 className="inline-flex items-center space-x-1.5 text-xs font-medium px-2.5 py-1 rounded-md bg-rose-500/20 hover:bg-rose-500/30 text-rose-200 border border-rose-400/30 transition-colors cursor-pointer flex-shrink-0"
               >
@@ -596,12 +743,15 @@ export const App: React.FC = () => {
                       : fallbackReason === "AUTH_ERROR"
                       ? "AI API key rejected (401/403). Please check your .env or AI Settings configuration."
                       : "AI service encountered an error. Results below were processed using Offline Mode."}
+                    {imageBase64
+                      ? " Image attachment was skipped in Offline Mode. Click Retry AI to process it."
+                      : ""}
                   </span>
                 </div>
                 {fallbackReason !== "AUTH_ERROR" && (
                   <button
                     type="button"
-                    onClick={handleProcessNotes}
+                    onClick={() => processNotes(true)}
                     disabled={isLoading}
                     className="inline-flex items-center space-x-1.5 text-[11px] font-medium px-2.5 py-1 rounded-md bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-400/40 transition-colors cursor-pointer flex-shrink-0"
                   >
@@ -629,14 +779,19 @@ export const App: React.FC = () => {
               />
               <CalendarEventsList
                 events={events}
-                existingEvents={existingEvents}
-                existingEventsCount={existingEvents.length}
+                competingEventsById={competingEventsById}
                 resolvedEventIds={resolvedEventIds}
+                syncedExternalEventIds={syncedExternalEventIds}
                 conflicts={conflicts}
-                onUploadExistingIcs={handleUploadExistingIcs}
-                onClearExistingIcs={handleClearExistingIcs}
+                totalConflicts={totalConflicts}
+                hasExternalIcalUrl={Boolean(icalUrl.trim())}
+                isSyncingIcal={isSyncingIcal}
+                icalSyncWarning={icalSyncWarning}
+                onRefreshSync={() => void syncExternalIcalEvents(icalUrl)}
                 onMoveToNextFreeSlot={handleMoveToNextFreeSlot}
                 onUpdateEvent={handleUpdateEvent}
+                onSetEventExportAction={handleSetEventExportAction}
+                onMarkAllExportedIcs={handleMarkAllExportedIcs}
               />
             </div>
           </div>

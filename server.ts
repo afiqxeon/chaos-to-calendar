@@ -10,6 +10,7 @@ import {
   resolveLlmAdapter,
   testProviderConnection
 } from "./src/server/llm-adapters";
+import { fetchIcalFeed, IcalProxyError } from "./src/server/ical-proxy";
 
 const PORT = Number(process.env.PORT) || 3001;
 const DIST_DIR = join(process.cwd(), "dist");
@@ -460,6 +461,26 @@ const server = Bun.serve({
         return Response.json(
           { ok: false, error: "Connection test failed.", code: "ERROR" },
           { status: 200, headers: corsHeaders }
+        );
+      }
+    }
+
+    // Stateless SSRF-protected Private iCal URL proxy
+    if (url.pathname === "/api/ical-proxy" && req.method === "POST") {
+      try {
+        const body = (await req.json()) as { url?: string };
+        const icsText = await fetchIcalFeed(body?.url || "");
+        return Response.json({ icsText }, { headers: corsHeaders });
+      } catch (err) {
+        if (err instanceof IcalProxyError) {
+          return Response.json(
+            { error: err.message },
+            { status: err.status, headers: corsHeaders }
+          );
+        }
+        return Response.json(
+          { error: "Failed to proxy iCal feed." },
+          { status: 500, headers: corsHeaders }
         );
       }
     }

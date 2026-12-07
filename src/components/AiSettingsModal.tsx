@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { X, Eye, EyeOff, KeyRound, CheckCircle2, AlertCircle, ExternalLink, Trash2, Loader2, Shield, ChevronDown, Check, RefreshCw } from "lucide-react";
+import { X, Eye, EyeOff, KeyRound, CheckCircle2, AlertCircle, ExternalLink, Trash2, Loader2, Shield, ChevronDown, Check, RefreshCw, CalendarCheck2 } from "lucide-react";
 import { AiProvider, AiSettings } from "../lib/aiSettings";
+import { parseExistingIcs } from "../utils/conflict";
 
 const PROVIDER_OPTIONS: Array<{
   value: AiProvider;
@@ -39,8 +40,11 @@ interface AiSettingsModalProps {
   onClose: () => void;
   appMode: "demo" | "production";
   initialSettings: AiSettings | null;
+  initialIcalUrl: string;
   onSave: (settings: AiSettings) => void;
   onClear: () => void;
+  onSaveIcalUrl: (url: string) => void;
+  onClearIcalUrl: () => void;
 }
 
 export const AiSettingsModal: React.FC<AiSettingsModalProps> = ({
@@ -48,8 +52,11 @@ export const AiSettingsModal: React.FC<AiSettingsModalProps> = ({
   onClose,
   appMode,
   initialSettings,
+  initialIcalUrl,
   onSave,
-  onClear
+  onClear,
+  onSaveIcalUrl,
+  onClearIcalUrl
 }) => {
   const [provider, setProvider] = useState<AiProvider>(initialSettings?.provider || "gemini");
   const [apiKey, setApiKey] = useState<string>(initialSettings?.apiKey || "");
@@ -64,6 +71,9 @@ export const AiSettingsModal: React.FC<AiSettingsModalProps> = ({
   const [isSaved, setIsSaved] = useState<boolean>(false);
   const [saveNotice, setSaveNotice] = useState<string | null>(null);
   const [testStatus, setTestStatus] = useState<{ ok: boolean; message: string } | null>(null);
+  const [icalUrlInput, setIcalUrlInput] = useState<string>(initialIcalUrl || "");
+  const [isTestingIcal, setIsTestingIcal] = useState<boolean>(false);
+  const [icalStatus, setIcalStatus] = useState<{ ok: boolean; message: string } | null>(null);
   const providerDropdownRef = useRef<HTMLDivElement>(null);
   const modelDropdownRef = useRef<HTMLDivElement>(null);
   const wasOpenRef = useRef<boolean>(false);
@@ -85,9 +95,11 @@ export const AiSettingsModal: React.FC<AiSettingsModalProps> = ({
       setIsSaved(false);
       setSaveNotice(null);
       setTestStatus(null);
+      setIcalUrlInput(initialIcalUrl || "");
+      setIcalStatus(null);
     }
     wasOpenRef.current = isOpen;
-  }, [isOpen, initialSettings]);
+  }, [isOpen, initialSettings, initialIcalUrl]);
 
   useEffect(() => {
     return () => {
@@ -291,6 +303,79 @@ export const AiSettingsModal: React.FC<AiSettingsModalProps> = ({
     onClose();
   };
 
+  const handleTestAndSaveIcal = async () => {
+    const trimmed = icalUrlInput.trim();
+    if (!trimmed) {
+      setIcalStatus({ ok: false, message: "Please enter a Private iCal URL (.ics) first." });
+      return;
+    }
+
+    setIsTestingIcal(true);
+    setIcalStatus(null);
+    try {
+      const payload = JSON.stringify({ url: trimmed });
+      let res: Response;
+      try {
+        res = await fetch("/api/ical-proxy", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: payload
+        });
+        if (!res.ok && res.status >= 500) {
+          res = await fetch("http://127.0.0.1:3001/api/ical-proxy", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: payload
+          });
+        }
+      } catch {
+        res = await fetch("http://127.0.0.1:3001/api/ical-proxy", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: payload
+        });
+      }
+
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setIcalStatus({
+          ok: false,
+          message: data.error || `Failed to fetch iCal feed (${res.status}).`
+        });
+        return;
+      }
+
+      const icsText = typeof data.icsText === "string" ? data.icsText : "";
+      if (!icsText.includes("BEGIN:VCALENDAR")) {
+        setIcalStatus({
+          ok: false,
+          message: "URL did not return a valid RFC 5545 .ics calendar feed."
+        });
+        return;
+      }
+
+      const parsed = parseExistingIcs(icsText);
+      onSaveIcalUrl(trimmed);
+      setIcalStatus({
+        ok: true,
+        message: `Connected — ${parsed.length} event${parsed.length === 1 ? "" : "s"} found & saved locally.`
+      });
+    } catch {
+      setIcalStatus({
+        ok: false,
+        message: "Unable to reach the local server to test the iCal URL."
+      });
+    } finally {
+      setIsTestingIcal(false);
+    }
+  };
+
+  const handleClearIcal = () => {
+    setIcalUrlInput("");
+    setIcalStatus({ ok: true, message: "Cleared Private iCal URL from browser." });
+    onClearIcalUrl();
+  };
+
   return (
     <div
       onClick={onClose}
@@ -298,7 +383,7 @@ export const AiSettingsModal: React.FC<AiSettingsModalProps> = ({
     >
       <div
         onClick={e => e.stopPropagation()}
-        className="w-full max-w-md bg-zinc-900 border border-zinc-800 rounded-2xl shadow-2xl overflow-visible"
+        className="w-full max-w-md max-h-[85vh] overflow-y-auto overscroll-contain bg-zinc-900 border border-zinc-800 rounded-2xl shadow-2xl"
       >
         <div className="flex items-center justify-between px-5 py-4 border-b border-zinc-800">
           <div className="flex items-center space-x-2">
@@ -605,6 +690,73 @@ export const AiSettingsModal: React.FC<AiSettingsModalProps> = ({
                 ) : (
                   <span>Save</span>
                 )}
+              </button>
+            </div>
+          </div>
+
+          {/* Calendar Conflict Sync (Optional) */}
+          <div className="pt-4 border-t border-zinc-800 space-y-2.5">
+            <div className="flex items-center space-x-2">
+              <CalendarCheck2 className="w-4 h-4 text-cyan-400" />
+              <h3 className="text-xs font-semibold text-zinc-100">
+                Calendar Conflict Sync (Optional)
+              </h3>
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="text-xs font-medium text-zinc-300 block">
+                Private iCal URL (.ics)
+              </label>
+              <input
+                type="url"
+                value={icalUrlInput}
+                onChange={e => setIcalUrlInput(e.target.value)}
+                placeholder="https://calendar.google.com/calendar/ical/.../basic.ics"
+                className="w-full bg-zinc-950 border border-zinc-800 focus:border-cyan-500/60 rounded-lg px-3 py-2 text-xs font-mono text-zinc-100 placeholder-zinc-600 focus:outline-none"
+              />
+              <p className="text-[11px] text-zinc-400 leading-relaxed">
+                Paste your secret <code className="text-zinc-300">.ics</code> address from{" "}
+                <strong className="text-zinc-300">Google Calendar</strong> (Settings → Secret address in iCal format),{" "}
+                <strong className="text-zinc-300">Outlook</strong> (Shared calendars → Publish), or{" "}
+                <strong className="text-zinc-300">Apple Calendar</strong> (<code className="text-zinc-300">webcal://</code>). Stored locally in your browser and fetched statelessly.
+              </p>
+            </div>
+
+            {icalStatus && (
+              <div
+                className={`flex items-start space-x-2 p-2.5 rounded-lg border text-xs ${
+                  icalStatus.ok
+                    ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-300"
+                    : "bg-rose-500/10 border-rose-500/30 text-rose-300"
+                }`}
+              >
+                {icalStatus.ok ? (
+                  <CheckCircle2 className="w-4 h-4 text-emerald-400 flex-shrink-0 mt-0.5" />
+                ) : (
+                  <AlertCircle className="w-4 h-4 text-rose-400 flex-shrink-0 mt-0.5" />
+                )}
+                <span>{icalStatus.message}</span>
+              </div>
+            )}
+
+            <div className="flex items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={handleClearIcal}
+                className="inline-flex items-center space-x-1 text-xs font-medium px-2.5 py-1.5 rounded-lg text-rose-400 hover:text-rose-300 hover:bg-rose-500/10 transition-colors cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>Clear</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleTestAndSaveIcal}
+                disabled={isTestingIcal}
+                className="inline-flex items-center space-x-1.5 text-xs font-medium px-3 py-1.5 rounded-lg bg-cyan-600/20 hover:bg-cyan-600/30 text-cyan-200 border border-cyan-500/40 transition-colors cursor-pointer disabled:opacity-60"
+              >
+                {isTestingIcal && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                <span>Test &amp; Save</span>
               </button>
             </div>
           </div>

@@ -8,6 +8,9 @@ export const ActionTaskSchema = z.object({
   completed: z.boolean().optional()
 });
 
+export const ExportActionSchema = z.enum(["google", "outlook", "ics"]);
+export type ExportAction = z.infer<typeof ExportActionSchema>;
+
 export const CalendarEventSchema = z.object({
   id: z.string(),
   title: z.string(),
@@ -17,7 +20,9 @@ export const CalendarEventSchema = z.object({
   durationMinutes: z.number(),
   description: z.string().optional(),
   location: z.string().optional(),
-  type: z.enum(["meeting", "deadline", "event"])
+  type: z.enum(["meeting", "deadline", "event"]),
+  addedToCalendar: z.boolean().optional(),
+  lastExportAction: ExportActionSchema.optional()
 });
 
 export const ExtractionResponseSchema = z.object({

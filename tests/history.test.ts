@@ -6,7 +6,9 @@ import {
   HISTORY_STORAGE_KEY,
   loadHistory,
   MAX_HISTORY_ITEMS,
-  saveHistoryEntry
+  saveHistoryEntry,
+  updateHistoryEntry,
+  updateHistoryResult
 } from "../src/lib/history";
 
 function createMemoryStorage(): Storage {
@@ -87,5 +89,148 @@ describe("Local Extraction History Verification", () => {
     const afterClear = clearHistory();
     expect(afterClear).toEqual([]);
     expect(loadHistory()).toEqual([]);
+  });
+
+  it("persists updated event times via updateHistoryResult in localStorage", () => {
+    const saved = saveHistoryEntry({
+      notes: "Team sync tomorrow 9 AM",
+      result: {
+        tasks: [],
+        events: [
+          {
+            id: "evt-1",
+            title: "Team Sync",
+            startIso: "2026-12-08T09:00:00.000Z",
+            endIso: "2026-12-08T09:30:00.000Z",
+            isAllDay: false,
+            durationMinutes: 30,
+            type: "meeting"
+          }
+        ]
+      },
+      mode: "offline",
+      piiCount: 0
+    });
+
+    const entryId = saved[0].id;
+    const originalCreatedAt = saved[0].createdAt;
+    const updated = updateHistoryResult(entryId, {
+      tasks: [],
+      events: [
+        {
+          id: "evt-1",
+          title: "Team Sync (Rescheduled)",
+          startIso: "2026-12-08T11:00:00.000Z",
+          endIso: "2026-12-08T11:30:00.000Z",
+          isAllDay: false,
+          durationMinutes: 30,
+          type: "meeting"
+        }
+      ]
+    });
+
+    expect(updated[0].result.events[0].startIso).toBe("2026-12-08T11:00:00.000Z");
+    expect(updated[0].createdAt).toBe(originalCreatedAt);
+    expect(updated[0].updatedAt).toBeDefined();
+    expect(isNaN(Date.parse(updated[0].updatedAt!))).toBe(false);
+
+    const reloaded = loadHistory();
+    expect(reloaded).toHaveLength(1);
+    expect(reloaded[0].createdAt).toBe(originalCreatedAt);
+    expect(reloaded[0].updatedAt).toBe(updated[0].updatedAt);
+    expect(reloaded[0].result.events[0].title).toBe("Team Sync (Rescheduled)");
+    expect(reloaded[0].result.events[0].startIso).toBe("2026-12-08T11:00:00.000Z");
+    expect(reloaded[0].result.events[0].endIso).toBe("2026-12-08T11:30:00.000Z");
+  });
+
+  it("updates an existing offline entry to AI mode via updateHistoryEntry without duplicating entries", () => {
+    const first = saveHistoryEntry({
+      notes: "Older note",
+      result: { tasks: [], events: [] },
+      mode: "offline",
+      piiCount: 0
+    });
+    const second = saveHistoryEntry({
+      notes: "Retryable note with alex@acme.test",
+      result: { tasks: [], events: [] },
+      mode: "offline",
+      piiCount: 0
+    });
+    expect(second).toHaveLength(2);
+
+    const retryTargetId = second[0].id;
+    const olderId = first[0].id;
+
+    // Update the older entry and move to top
+    const updated = updateHistoryEntry(
+      olderId,
+      {
+        mode: "ai",
+        provider: "gemini",
+        piiCount: 2,
+        result: {
+          tasks: [
+            {
+              id: "t-ai-1",
+              title: "Follow up with alex@acme.test",
+              priority: "High"
+            }
+          ],
+          events: []
+        }
+      },
+      true
+    );
+
+    expect(updated).toHaveLength(2);
+    expect(updated[0].id).toBe(olderId);
+    expect(updated[0].mode).toBe("ai");
+    expect(updated[0].provider).toBe("gemini");
+    expect(updated[0].piiCount).toBe(2);
+    expect(updated[0].result.tasks).toHaveLength(1);
+    expect(updated[0].updatedAt).toBeDefined();
+    expect(updated[1].id).toBe(retryTargetId);
+  });
+
+  it("persists and clears lastExportAction independently of external sync status", () => {
+    const saved = saveHistoryEntry({
+      notes: "Client call tomorrow 3 PM",
+      result: {
+        tasks: [],
+        events: [
+          {
+            id: "evt-exp",
+            title: "Client Call",
+            startIso: "2026-12-10T15:00:00.000Z",
+            endIso: "2026-12-10T15:30:00.000Z",
+            isAllDay: false,
+            durationMinutes: 30,
+            type: "meeting"
+          }
+        ]
+      },
+      mode: "offline",
+      piiCount: 0
+    });
+
+    const entryId = saved[0].id;
+
+    // Set lastExportAction to 'google'
+    const afterGoogle = updateHistoryEntry(entryId, {
+      result: {
+        tasks: [],
+        events: [{ ...saved[0].result.events[0], lastExportAction: "google" }]
+      }
+    });
+    expect(afterGoogle[0].result.events[0].lastExportAction).toBe("google");
+
+    // Clear status (reset lastExportAction to undefined)
+    const afterClearStatus = updateHistoryEntry(entryId, {
+      result: {
+        tasks: [],
+        events: [{ ...afterGoogle[0].result.events[0], lastExportAction: undefined }]
+      }
+    });
+    expect(afterClearStatus[0].result.events[0].lastExportAction).toBeUndefined();
   });
 });

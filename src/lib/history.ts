@@ -12,6 +12,7 @@ export interface HistoryEntry {
   provider?: "gemini" | "openai" | "anthropic" | null;
   piiCount: number;
   createdAt: string;
+  updatedAt?: string;
 }
 
 export interface SaveHistoryInput {
@@ -119,6 +120,59 @@ export function saveHistoryEntry(input: SaveHistoryInput): HistoryEntry[] {
   };
 
   return persistHistory([entry, ...existing]);
+}
+
+export type HistoryEntryPatch = Partial<
+  Pick<HistoryEntry, "result" | "mode" | "provider" | "piiCount" | "notes" | "title">
+>;
+
+/**
+ * Updates fields on an existing history entry by id and records updatedAt.
+ * Optionally moves the updated entry to the top of the list without creating a duplicate.
+ */
+export function updateHistoryEntry(
+  id: string,
+  patch: HistoryEntryPatch,
+  moveToTop = false
+): HistoryEntry[] {
+  const existing = loadHistory();
+  const targetIndex = existing.findIndex(entry => entry.id === id);
+  if (targetIndex === -1) return existing;
+
+  const target = existing[targetIndex];
+  const updatedEntry: HistoryEntry = {
+    ...target,
+    ...(patch.title !== undefined ? { title: patch.title } : {}),
+    ...(patch.notes !== undefined ? { notes: patch.notes } : {}),
+    ...(patch.mode !== undefined ? { mode: patch.mode } : {}),
+    ...(patch.provider !== undefined ? { provider: patch.provider } : {}),
+    ...(patch.piiCount !== undefined ? { piiCount: patch.piiCount } : {}),
+    ...(patch.result !== undefined
+      ? {
+          result: {
+            tasks: patch.result.tasks,
+            events: patch.result.events
+          }
+        }
+      : {}),
+    updatedAt: new Date().toISOString()
+  };
+
+  const next = moveToTop
+    ? [updatedEntry, ...existing.filter((_, idx) => idx !== targetIndex)]
+    : existing.map((entry, idx) => (idx === targetIndex ? updatedEntry : entry));
+
+  return persistHistory(next);
+}
+
+/**
+ * Updates the extraction result (tasks & events) of an existing history entry by id.
+ */
+export function updateHistoryResult(
+  id: string,
+  updatedResult: ExtractionResponse
+): HistoryEntry[] {
+  return updateHistoryEntry(id, { result: updatedResult });
 }
 
 /**

@@ -52,12 +52,27 @@ export const NoteInputArea: React.FC<NoteInputAreaProps> = ({
   const [selectedPresetId, setSelectedPresetId] = useState<string>("engineering-sync");
   const [isDragging, setIsDragging] = useState(false);
   const [isListening, setIsListening] = useState(false);
+  const [isOnline, setIsOnline] = useState<boolean>(() =>
+    typeof navigator !== "undefined" ? navigator.onLine : true
+  );
   const dropdownRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const recognitionRef = useRef<any>(null);
 
+  const isImageUploadDisabled = !isOnline || !aiEnabled;
   const hasWorkspaceData = Boolean(notes.trim() || imageBase64 || hasResults);
+
+  useEffect(() => {
+    const handleOnline = () => setIsOnline(true);
+    const handleOffline = () => setIsOnline(false);
+    window.addEventListener("online", handleOnline);
+    window.addEventListener("offline", handleOffline);
+    return () => {
+      window.removeEventListener("online", handleOnline);
+      window.removeEventListener("offline", handleOffline);
+    };
+  }, []);
 
   const SpeechRecognitionAPI =
     typeof window !== "undefined"
@@ -176,7 +191,7 @@ export const NoteInputArea: React.FC<NoteInputAreaProps> = ({
   const handleDrop = (e: React.DragEvent<HTMLDivElement>) => {
     e.preventDefault();
     setIsDragging(false);
-    if (isLoading || !aiEnabled) return;
+    if (isLoading || isImageUploadDisabled) return;
     const file = e.dataTransfer.files?.[0];
     if (file) {
       onConfirmResultReset(() => handleImageFile(file));
@@ -184,7 +199,7 @@ export const NoteInputArea: React.FC<NoteInputAreaProps> = ({
   };
 
   const handlePaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
-    if (!aiEnabled) return;
+    if (isImageUploadDisabled) return;
     const items = e.clipboardData?.items;
     if (!items) return;
     for (const item of Array.from(items)) {
@@ -492,21 +507,19 @@ export const NoteInputArea: React.FC<NoteInputAreaProps> = ({
           <button
             type="button"
             onClick={() => onConfirmResultReset(() => fileInputRef.current?.click())}
-            disabled={isLoading || !aiEnabled}
+            disabled={isLoading || isImageUploadDisabled}
             className={`flex items-center justify-center space-x-1.5 text-xs font-medium px-3 py-2 sm:py-1.5 min-h-[40px] sm:min-h-0 rounded-lg border transition-colors ${
-              !aiEnabled
-                ? "bg-zinc-900/60 text-zinc-500 border-zinc-800 cursor-not-allowed opacity-60"
+              isImageUploadDisabled
+                ? "bg-zinc-900/60 text-zinc-500 border-zinc-800 opacity-50 cursor-not-allowed"
                 : "text-zinc-300 hover:text-zinc-100 bg-zinc-800/70 hover:bg-zinc-800 border-zinc-700/80 cursor-pointer disabled:opacity-50"
             }`}
             title={
-              !aiEnabled
-                ? appMode === "production"
-                  ? "Attach Image requires AI Mode — add your API key in AI Settings"
-                  : "Attach Image requires AI Mode (set API key in .env)"
+              isImageUploadDisabled
+                ? "Image extraction requires AI Mode (online)"
                 : "Upload whiteboard photo or chat screenshot (PNG, JPEG, WEBP, max 4MB)"
             }
           >
-            <ImagePlus className={`w-3.5 h-3.5 ${!aiEnabled ? "text-zinc-500" : "text-cyan-400"}`} />
+            <ImagePlus className={`w-3.5 h-3.5 ${isImageUploadDisabled ? "text-zinc-500" : "text-cyan-400"}`} />
             <span>Attach Image</span>
           </button>
 

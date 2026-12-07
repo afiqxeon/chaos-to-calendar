@@ -1,23 +1,28 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Calendar, Download, Clock, MapPin, CalendarDays, AlertTriangle, CalendarCheck2, X, ArrowRightCircle, Pencil, Check, ExternalLink, CalendarPlus, ChevronDown } from "lucide-react";
-import { CalendarEvent } from "../types";
+import { Calendar, Download, Clock, MapPin, CalendarDays, AlertTriangle, CheckCircle2, ArrowRightCircle, Pencil, Check, ExternalLink, CalendarPlus, ChevronDown, RefreshCw, RotateCcw } from "lucide-react";
+import { CalendarEvent, ExportAction } from "../types";
 import { buildGoogleCalendarUrl, buildOutlookWebUrl, downloadIcs } from "../utils/ics";
 import { ConflictInfo, ParsedEvent } from "../utils/conflict";
 import { ConflictMiniTimeline } from "./ConflictMiniTimeline";
 
 interface CalendarEventsListProps {
   events: CalendarEvent[];
-  existingEvents: ParsedEvent[];
-  existingEventsCount: number;
+  competingEventsById: Record<string, ParsedEvent[]>;
   resolvedEventIds: Set<string>;
+  syncedExternalEventIds: Set<string>;
   conflicts: Record<string, ConflictInfo[]>;
-  onUploadExistingIcs: (icsText: string) => void;
-  onClearExistingIcs: () => void;
+  totalConflicts: number;
+  hasExternalIcalUrl?: boolean;
+  isSyncingIcal?: boolean;
+  icalSyncWarning?: string | null;
+  onRefreshSync?: () => void;
   onMoveToNextFreeSlot: (eventId: string) => void;
   onUpdateEvent: (
     eventId: string,
     updates: { title: string; startIso: string; endIso: string; durationMinutes: number }
   ) => void;
+  onSetEventExportAction: (eventId: string, action: ExportAction | undefined) => void;
+  onMarkAllExportedIcs: () => void;
 }
 
 const DURATION_OPTIONS = [15, 30, 60, 90] as const;
@@ -32,17 +37,20 @@ function toLocalTimeInputValue(iso: string): string {
 
 export const CalendarEventsList: React.FC<CalendarEventsListProps> = ({
   events,
-  existingEvents,
-  existingEventsCount,
+  competingEventsById,
   resolvedEventIds,
+  syncedExternalEventIds,
   conflicts,
-  onUploadExistingIcs,
-  onClearExistingIcs,
+  totalConflicts,
+  hasExternalIcalUrl = false,
+  isSyncingIcal = false,
+  icalSyncWarning,
+  onRefreshSync,
   onMoveToNextFreeSlot,
-  onUpdateEvent
+  onUpdateEvent,
+  onSetEventExportAction,
+  onMarkAllExportedIcs
 }) => {
-  const icsInputRef = useRef<HTMLInputElement>(null);
-  const [isDraggingIcs, setIsDraggingIcs] = useState(false);
   const [editingEventId, setEditingEventId] = useState<string | null>(null);
   const [draftTitle, setDraftTitle] = useState<string>("");
   const [draftTime, setDraftTime] = useState<string>("09:00");
@@ -113,27 +121,6 @@ export const CalendarEventsList: React.FC<CalendarEventsListProps> = ({
     });
   };
 
-  const handleIcsFile = async (file: File) => {
-    const text = await file.text();
-    onUploadExistingIcs(text);
-  };
-
-  const handleIcsInputChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (file) {
-      await handleIcsFile(file);
-    }
-    e.target.value = "";
-  };
-
-  const handleDropIcs = async (e: React.DragEvent<HTMLDivElement>) => {
-    e.preventDefault();
-    setIsDraggingIcs(false);
-    const file = e.dataTransfer.files?.[0];
-    if (file && (file.name.endsWith(".ics") || file.type === "text/calendar")) {
-      await handleIcsFile(file);
-    }
-  };
   const handleDownloadSingle = (event: CalendarEvent) => {
     const safeTitle = event.title.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 30);
     downloadIcs(`${safeTitle}.ics`, [event]);
@@ -142,6 +129,7 @@ export const CalendarEventsList: React.FC<CalendarEventsListProps> = ({
   const handleExportAll = () => {
     if (events.length === 0) return;
     downloadIcs("chaos-events.ics", events);
+    onMarkAllExportedIcs();
   };
 
   const formatEventDateTime = (event: CalendarEvent) => {
@@ -180,17 +168,7 @@ export const CalendarEventsList: React.FC<CalendarEventsListProps> = ({
   };
 
   return (
-    <div
-      className={`bg-zinc-900/60 border rounded-xl p-5 shadow-xl flex flex-col h-full transition-colors ${
-        isDraggingIcs ? "border-amber-500/60 bg-amber-500/5" : "border-zinc-800/80"
-      }`}
-      onDragOver={e => {
-        e.preventDefault();
-        setIsDraggingIcs(true);
-      }}
-      onDragLeave={() => setIsDraggingIcs(false)}
-      onDrop={handleDropIcs}
-    >
+    <div className="bg-zinc-900/60 border border-zinc-800/80 rounded-xl p-5 shadow-xl flex flex-col h-full transition-colors">
       <div className="flex flex-col gap-3 pb-3.5 mb-3.5 border-b border-zinc-800/70">
         <div className="flex items-center space-x-2">
           <Calendar className="w-4 h-4 text-cyan-400 flex-shrink-0" />
@@ -202,37 +180,45 @@ export const CalendarEventsList: React.FC<CalendarEventsListProps> = ({
           </span>
         </div>
 
-        <div className="flex items-center gap-2">
-          <input
-            ref={icsInputRef}
-            type="file"
-            accept=".ics,text/calendar"
-            onChange={handleIcsInputChange}
-            className="hidden"
-          />
+        <div className="flex flex-wrap items-center gap-2">
+          {events.length > 0 && (
+            <span
+              className={`flex-1 sm:flex-none inline-flex items-center justify-center space-x-1.5 text-xs font-medium px-2.5 py-2 sm:py-1.5 rounded-lg border whitespace-nowrap ${
+                totalConflicts > 0
+                  ? "bg-amber-500/10 text-amber-300 border-amber-500/30"
+                  : "bg-emerald-500/10 text-emerald-300 border-emerald-500/30"
+              }`}
+            >
+              {totalConflicts > 0 ? (
+                <>
+                  <AlertTriangle className="w-3.5 h-3.5 text-amber-400 flex-shrink-0" />
+                  <span>
+                    {totalConflicts} conflict{totalConflicts > 1 ? "s" : ""} detected
+                  </span>
+                </>
+              ) : (
+                <>
+                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 flex-shrink-0" />
+                  <span>No conflicts</span>
+                </>
+              )}
+            </span>
+          )}
 
-          {existingEventsCount > 0 ? (
-            <div className="flex-1 sm:flex-none flex items-center justify-center space-x-1.5 text-[11px] font-mono px-2.5 py-2 sm:py-1 rounded-lg bg-zinc-800/90 border border-zinc-700 text-zinc-300 whitespace-nowrap">
-              <CalendarCheck2 className="w-3.5 h-3.5 text-emerald-400 flex-shrink-0" />
-              <span>{existingEventsCount} loaded</span>
-              <button
-                type="button"
-                onClick={onClearExistingIcs}
-                className="ml-1 text-zinc-400 hover:text-rose-400 cursor-pointer"
-                title="Clear loaded calendar"
-              >
-                <X className="w-3 h-3" />
-              </button>
-            </div>
-          ) : (
+          {hasExternalIcalUrl && onRefreshSync && (
             <button
               type="button"
-              onClick={() => icsInputRef.current?.click()}
-              className="flex-1 sm:flex-none flex items-center justify-center space-x-1.5 text-xs font-medium px-2.5 py-2 sm:py-1.5 rounded-lg bg-zinc-800/80 hover:bg-zinc-800 text-zinc-300 hover:text-zinc-100 border border-zinc-700/80 transition-all cursor-pointer whitespace-nowrap"
-              title="Upload or drop your existing .ics calendar file locally to check schedule conflicts"
+              onClick={onRefreshSync}
+              disabled={isSyncingIcal}
+              className="flex-1 sm:flex-none flex items-center justify-center space-x-1.5 text-xs font-medium px-2.5 py-2 sm:py-1.5 rounded-lg bg-zinc-800/80 hover:bg-zinc-800 text-zinc-200 hover:text-emerald-300 border border-zinc-700/80 transition-all cursor-pointer whitespace-nowrap disabled:opacity-60 disabled:cursor-not-allowed"
+              title="Refresh external Private iCal feed and re-check conflicts"
             >
-              <CalendarCheck2 className="w-3.5 h-3.5 text-amber-400 flex-shrink-0" />
-              <span>Check Conflicts (.ics)</span>
+              <RefreshCw
+                className={`w-3.5 h-3.5 text-emerald-400 flex-shrink-0 ${
+                  isSyncingIcal ? "animate-spin" : ""
+                }`}
+              />
+              <span>Refresh Sync</span>
             </button>
           )}
 
@@ -248,6 +234,13 @@ export const CalendarEventsList: React.FC<CalendarEventsListProps> = ({
             </button>
           )}
         </div>
+
+        {icalSyncWarning && (
+          <div className="flex items-center space-x-1.5 text-[11px] text-amber-300/90 bg-amber-500/10 border border-amber-500/20 rounded-lg px-2.5 py-1.5">
+            <AlertTriangle className="w-3.5 h-3.5 text-amber-400 flex-shrink-0" />
+            <span>{icalSyncWarning}</span>
+          </div>
+        )}
       </div>
 
       {events.length === 0 ? (
@@ -268,14 +261,27 @@ export const CalendarEventsList: React.FC<CalendarEventsListProps> = ({
             const eventConflicts = conflicts[event.id] || [];
             const hasConflict = eventConflicts.length > 0;
             const isEditing = editingEventId === event.id;
+            const cardCompetingEvents = competingEventsById[event.id] || [];
             const showTimeline =
               !event.isAllDay &&
-              existingEvents.length > 0 &&
+              cardCompetingEvents.length > 0 &&
               (hasConflict || resolvedEventIds.has(event.id));
 
             const cardKey = event.id || String(idx);
             const isMenuOpen = openMenuEventId === cardKey;
             const openUpwards = idx === events.length - 1 && events.length > 1;
+            const isSyncedExternal = syncedExternalEventIds.has(event.id);
+            const exportAction = event.lastExportAction;
+            const dropdownLabel = isSyncedExternal
+              ? "Add again"
+              : exportAction === "google"
+              ? "Opened in Google Cal"
+              : exportAction === "outlook"
+              ? "Opened in Outlook"
+              : exportAction === "ics"
+              ? "Downloaded .ics"
+              : "Add to Calendar";
+            const isUnverifiedExported = !isSyncedExternal && Boolean(exportAction);
 
             return (
               <div
@@ -411,32 +417,91 @@ export const CalendarEventsList: React.FC<CalendarEventsListProps> = ({
                   </div>
                 )}
 
-                {hasConflict && (
-                  <div className="p-2 rounded-md bg-amber-500/10 border border-amber-500/30 space-y-1.5">
-                    <div className="flex items-start space-x-1.5 text-[11px] text-amber-300">
-                      <AlertTriangle className="w-3.5 h-3.5 text-amber-400 flex-shrink-0 mt-0.5" />
-                      <span>
-                        Conflicts with:{" "}
-                        <strong className="font-semibold">
-                          {eventConflicts.map(c => c.summary).join(", ")}
-                        </strong>
-                      </span>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => onMoveToNextFreeSlot(event.id)}
-                      className="inline-flex items-center space-x-1 text-[11px] font-medium px-2.5 py-1 rounded bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-400/40 transition-colors cursor-pointer"
-                    >
-                      <ArrowRightCircle className="w-3 h-3" />
-                      <span>Move to Next Free Slot</span>
-                    </button>
+                {isSyncedExternal && (
+                  <div className="inline-flex items-center space-x-1.5 text-[11px] font-medium text-emerald-300 bg-emerald-500/10 border border-emerald-500/25 rounded-md px-2.5 py-1 w-fit">
+                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 flex-shrink-0" />
+                    <span>Synced on external calendar</span>
                   </div>
                 )}
+
+                {hasConflict && (() => {
+                  const hasExternalConflict = eventConflicts.some(c => c.source === "external");
+                  return (
+                    <div
+                      className={`p-2.5 rounded-md border space-y-2 ${
+                        hasExternalConflict
+                          ? "border-red-500/30 bg-red-500/5"
+                          : "border-amber-500/30 bg-amber-500/10"
+                      }`}
+                    >
+                      <div className="flex flex-col gap-1.5">
+                        {eventConflicts.map((c, cIdx) => {
+                          const badge =
+                            c.source === "external"
+                              ? {
+                                  label: "External Calendar",
+                                  cls: "bg-red-500/15 text-red-300 border border-red-500/30"
+                                }
+                              : c.source === "history"
+                              ? {
+                                  label: "Local History",
+                                  cls: "bg-amber-500/15 text-amber-300 border border-amber-500/30"
+                                }
+                              : {
+                                  label: "Same Note",
+                                  cls: "bg-sky-500/15 text-sky-300 border border-sky-500/30"
+                                };
+
+                          return (
+                            <div
+                              key={`${c.summary}-${cIdx}`}
+                              className="flex items-start justify-between gap-2 text-[11px]"
+                            >
+                              <div
+                                className={`flex items-start space-x-1.5 min-w-0 ${
+                                  hasExternalConflict ? "text-red-200" : "text-amber-200"
+                                }`}
+                              >
+                                <AlertTriangle
+                                  className={`w-3.5 h-3.5 flex-shrink-0 mt-0.5 ${
+                                    c.source === "external"
+                                      ? "text-red-400"
+                                      : c.source === "internal"
+                                      ? "text-sky-400"
+                                      : "text-amber-400"
+                                  }`}
+                                />
+                                <span className="break-words">
+                                  Overlaps with{" "}
+                                  <strong className="font-semibold">&quot;{c.summary}&quot;</strong>
+                                </span>
+                              </div>
+                              <span
+                                className={`shrink-0 text-[10px] font-mono px-1.5 py-0.5 rounded whitespace-nowrap ${badge.cls}`}
+                              >
+                                {badge.label}
+                              </span>
+                            </div>
+                          );
+                        })}
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => onMoveToNextFreeSlot(event.id)}
+                        className="inline-flex items-center space-x-1 text-[11px] font-medium px-2.5 py-1 rounded bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-400/40 transition-colors cursor-pointer"
+                      >
+                        <ArrowRightCircle className="w-3 h-3" />
+                        <span>Move to Next Free Slot</span>
+                      </button>
+                    </div>
+                  );
+                })()}
 
                 {showTimeline && (
                   <ConflictMiniTimeline
                     event={event}
-                    existingEvents={existingEvents}
+                    existingEvents={cardCompetingEvents}
                     hasConflict={hasConflict}
                   />
                 )}
@@ -452,10 +517,18 @@ export const CalendarEventsList: React.FC<CalendarEventsListProps> = ({
                       onClick={() => setOpenMenuEventId(isMenuOpen ? null : cardKey)}
                       aria-expanded={isMenuOpen}
                       aria-haspopup="menu"
-                      className="w-full sm:w-auto flex items-center justify-center space-x-2 text-xs font-medium text-zinc-100 hover:text-cyan-200 bg-zinc-900 hover:bg-zinc-800 border border-zinc-700/80 hover:border-cyan-500/40 px-3.5 py-2 sm:py-1.5 rounded-lg transition-all cursor-pointer shadow-sm whitespace-nowrap"
+                      className={`w-full sm:w-auto flex items-center justify-center space-x-2 text-xs font-medium px-3.5 py-2 sm:py-1.5 rounded-lg border transition-all cursor-pointer shadow-sm whitespace-nowrap ${
+                        isUnverifiedExported
+                          ? "border-zinc-700 bg-zinc-800/80 text-zinc-300 hover:bg-zinc-800 hover:text-zinc-100"
+                          : "bg-zinc-900 hover:bg-zinc-800 text-zinc-100 hover:text-cyan-200 border-zinc-700/80 hover:border-cyan-500/40"
+                      }`}
                     >
-                      <CalendarPlus className="w-3.5 h-3.5 text-cyan-400" />
-                      <span>Add to Calendar</span>
+                      <CalendarPlus
+                        className={`w-3.5 h-3.5 ${
+                          isUnverifiedExported ? "text-zinc-400" : "text-cyan-400"
+                        }`}
+                      />
+                      <span>{dropdownLabel}</span>
                       <ChevronDown
                         className={`w-3.5 h-3.5 text-zinc-400 transition-transform ${
                           isMenuOpen ? "rotate-180" : ""
@@ -475,7 +548,10 @@ export const CalendarEventsList: React.FC<CalendarEventsListProps> = ({
                           href={buildGoogleCalendarUrl(event)}
                           target="_blank"
                           rel="noopener noreferrer"
-                          onClick={() => setOpenMenuEventId(null)}
+                          onClick={() => {
+                            setOpenMenuEventId(null);
+                            onSetEventExportAction(event.id, "google");
+                          }}
                           className="flex items-center justify-between px-3 py-2 rounded-lg text-xs text-zinc-200 hover:text-cyan-300 hover:bg-zinc-800/90 transition-colors"
                         >
                           <span className="font-medium">Google Calendar</span>
@@ -487,7 +563,10 @@ export const CalendarEventsList: React.FC<CalendarEventsListProps> = ({
                           href={buildOutlookWebUrl(event)}
                           target="_blank"
                           rel="noopener noreferrer"
-                          onClick={() => setOpenMenuEventId(null)}
+                          onClick={() => {
+                            setOpenMenuEventId(null);
+                            onSetEventExportAction(event.id, "outlook");
+                          }}
                           className="flex items-center justify-between px-3 py-2 rounded-lg text-xs text-zinc-200 hover:text-sky-300 hover:bg-zinc-800/90 transition-colors"
                         >
                           <span className="font-medium">Outlook Web</span>
@@ -500,6 +579,7 @@ export const CalendarEventsList: React.FC<CalendarEventsListProps> = ({
                           onClick={() => {
                             setOpenMenuEventId(null);
                             handleDownloadSingle(event);
+                            onSetEventExportAction(event.id, "ics");
                           }}
                           className="w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs text-zinc-200 hover:text-emerald-300 hover:bg-zinc-800/90 transition-colors cursor-pointer text-left"
                         >
@@ -511,6 +591,24 @@ export const CalendarEventsList: React.FC<CalendarEventsListProps> = ({
                           </div>
                           <Download className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
                         </button>
+
+                        {isUnverifiedExported && (
+                          <>
+                            <div className="border-t border-zinc-800 my-1" />
+                            <button
+                              type="button"
+                              role="menuitem"
+                              onClick={() => {
+                                setOpenMenuEventId(null);
+                                onSetEventExportAction(event.id, undefined);
+                              }}
+                              className="w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs text-zinc-400 hover:text-rose-300 hover:bg-zinc-800/90 transition-colors cursor-pointer text-left"
+                            >
+                              <span className="font-medium">Clear status</span>
+                              <RotateCcw className="w-3.5 h-3.5" />
+                            </button>
+                          </>
+                        )}
                       </div>
                     )}
                   </div>

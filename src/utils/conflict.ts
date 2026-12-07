@@ -1,15 +1,19 @@
 import { CalendarEvent } from "../types";
 
+export type ConflictSource = "internal" | "history" | "external";
+
 export interface ParsedEvent {
   summary: string;
   start: Date;
   end: Date;
+  source?: ConflictSource;
 }
 
 export interface ConflictInfo {
   summary: string;
   start: Date;
   end: Date;
+  source?: ConflictSource;
 }
 
 function unescapeIcsText(text: string): string {
@@ -147,12 +151,178 @@ export function detectConflicts(
       conflicts[newEvent.id] = overlapping.map(item => ({
         summary: item.summary,
         start: item.start,
-        end: item.end
+        end: item.end,
+        ...(item.source ? { source: item.source } : {})
       }));
     }
   }
 
   return conflicts;
+}
+
+export interface HistoryEventsSource {
+  id: string;
+  events: CalendarEvent[];
+}
+
+export interface DetectAllConflictsOptions {
+  historyEntries?: HistoryEventsSource[];
+  activeHistoryId?: string | null;
+  externalEvents?: ParsedEvent[];
+}
+
+export interface AllConflictsResult {
+  conflicts: Record<string, ConflictInfo[]>;
+  competingEventsById: Record<string, ParsedEvent[]>;
+  totalConflicts: number;
+  syncedExternalEventIds: Set<string>;
+}
+
+/**
+ * Normalizes event titles for self-match comparison by stripping [Deadline] prefix,
+ * collapsing whitespace, and lowercasing.
+ */
+export function normalizeEventTitle(title: string): string {
+  return title
+    .replace(/^\[deadline\]\s*/i, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toLowerCase();
+}
+
+const SELF_MATCH_TOLERANCE_MS = 60 * 1000;
+
+function isSameExternalEvent(current: CalendarEvent, ext: ParsedEvent): boolean {
+  const { start, end } = getEventBounds(current);
+  if (isNaN(start.getTime()) || isNaN(end.getTime())) return false;
+  if (normalizeEventTitle(current.title) !== normalizeEventTitle(ext.summary)) return false;
+
+  return (
+    Math.abs(start.getTime() - ext.start.getTime()) <= SELF_MATCH_TOLERANCE_MS &&
+    Math.abs(end.getTime() - ext.end.getTime()) <= SELF_MATCH_TOLERANCE_MS
+  );
+}
+
+/**
+ * Automatically detects schedule overlaps across three sources:
+ * 1. Internal overlap (two events within the current extraction result)
+ * 2. Local History overlap (events saved in browser localStorage, excluding the active session entry)
+ * 3. External Calendar overlap (optional Private iCal URL feed or demo schedule)
+ */
+export function detectAllConflicts(
+  currentEvents: CalendarEvent[],
+  options: DetectAllConflictsOptions = {}
+): AllConflictsResult {
+  const { historyEntries = [], activeHistoryId = null, externalEvents = [] } = options;
+
+  const historyParsed: ParsedEvent[] = [];
+  const seenHistoryKeys = new Set<string>();
+  const currentSignatures = new Set(
+    currentEvents.map(e => `${e.id}|${e.title}|${e.startIso}|${e.endIso}`)
+  );
+
+  for (const entry of historyEntries) {
+    if (activeHistoryId && entry.id === activeHistoryId) continue;
+
+    // Skip history entry if it represents the exact same extraction set
+    const entryMatchesCurrent =
+      entry.events.length > 0 &&
+      entry.events.length === currentEvents.length &&
+      entry.events.every(e => currentSignatures.has(`${e.id}|${e.title}|${e.startIso}|${e.endIso}`));
+    if (entryMatchesCurrent) continue;
+
+    for (const evt of entry.events) {
+      const { start, end } = getEventBounds(evt);
+      if (isNaN(start.getTime()) || isNaN(end.getTime())) continue;
+
+      const dedupKey = `${evt.title.trim().toLowerCase()}|${start.getTime()}|${end.getTime()}`;
+      if (seenHistoryKeys.has(dedupKey)) continue;
+      seenHistoryKeys.add(dedupKey);
+
+      historyParsed.push({
+        summary: evt.title,
+        start,
+        end,
+        source: "history"
+      });
+    }
+  }
+
+  const sourcePriority: Record<ConflictSource, number> = {
+    external: 0,
+    internal: 1,
+    history: 2
+  };
+
+  const taggedExternal: ParsedEvent[] = externalEvents.map(evt => ({
+    ...evt,
+    source: evt.source || "external"
+  }));
+
+  const conflicts: Record<string, ConflictInfo[]> = {};
+  const competingEventsById: Record<string, ParsedEvent[]> = {};
+  const syncedExternalEventIds = new Set<string>();
+  let totalConflicts = 0;
+
+  for (let i = 0; i < currentEvents.length; i++) {
+    const target = currentEvents[i];
+    const { start, end } = getEventBounds(target);
+    if (isNaN(start.getTime()) || isNaN(end.getTime())) continue;
+
+    const internalPeers: ParsedEvent[] = [];
+    for (let j = 0; j < currentEvents.length; j++) {
+      if (i === j) continue;
+      const peer = currentEvents[j];
+      const peerBounds = getEventBounds(peer);
+      if (isNaN(peerBounds.start.getTime()) || isNaN(peerBounds.end.getTime())) continue;
+      internalPeers.push({
+        summary: peer.title,
+        start: peerBounds.start,
+        end: peerBounds.end,
+        source: "internal"
+      });
+    }
+
+    const filteredExternal: ParsedEvent[] = [];
+    for (const ext of taggedExternal) {
+      if (isSameExternalEvent(target, ext)) {
+        syncedExternalEventIds.add(target.id);
+        continue;
+      }
+      filteredExternal.push(ext);
+    }
+
+    const competing = [...internalPeers, ...historyParsed, ...filteredExternal];
+    competingEventsById[target.id] = competing;
+
+    const overlapping = competing.filter(
+      item => start.getTime() < item.end.getTime() && end.getTime() > item.start.getTime()
+    );
+
+    if (overlapping.length > 0) {
+      const sorted = [...overlapping].sort((a, b) => {
+        const pa = sourcePriority[a.source || "external"];
+        const pb = sourcePriority[b.source || "external"];
+        if (pa !== pb) return pa - pb;
+        return a.start.getTime() - b.start.getTime();
+      });
+
+      conflicts[target.id] = sorted.map(item => ({
+        summary: item.summary,
+        start: item.start,
+        end: item.end,
+        source: item.source
+      }));
+      totalConflicts += sorted.length;
+    }
+  }
+
+  return {
+    conflicts,
+    competingEventsById,
+    totalConflicts,
+    syncedExternalEventIds
+  };
 }
 
 /**

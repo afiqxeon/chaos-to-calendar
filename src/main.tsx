@@ -13,3 +13,11 @@ if (rootElement) {
   );
 }
 
+if (typeof window !== "undefined" && "serviceWorker" in navigator) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("/sw.js").catch(() => {
+      // Ignore service worker registration errors in unsupported/restricted environments
+    });
+  });
+}
+

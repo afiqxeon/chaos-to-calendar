@@ -1,13 +1,13 @@
 import React, { useEffect } from "react";
 import { X, Zap, ShieldCheck, AlertTriangle, Info, Compass } from "lucide-react";
 
-interface JudgeGuideModalProps {
+interface ArchitectureModalProps {
   isOpen: boolean;
   onClose: () => void;
   onStartDemo: () => void;
 }
 
-export const JudgeGuideModal: React.FC<JudgeGuideModalProps> = ({
+export const ArchitectureModal: React.FC<ArchitectureModalProps> = ({
   isOpen,
   onClose,
   onStartDemo
@@ -44,7 +44,7 @@ export const JudgeGuideModal: React.FC<JudgeGuideModalProps> = ({
           <div className="flex items-center space-x-2 min-w-0">
             <Info className="w-4 h-4 text-cyan-400 flex-shrink-0" />
             <h2 className="text-sm font-semibold text-zinc-100 leading-snug pr-2">
-              For Judges — Architecture &amp; Honest Limits
+              Architecture &amp; Privacy
             </h2>
           </div>
           <button
@@ -59,15 +59,15 @@ export const JudgeGuideModal: React.FC<JudgeGuideModalProps> = ({
 
         {/* Scrollable Body */}
         <div className="flex-1 p-5 space-y-5 overflow-y-auto overscroll-contain text-xs leading-relaxed">
-          {/* A. 30-Second Interactive Walkthrough */}
+          {/* A. Quick Interactive Walkthrough */}
           <section className="space-y-2">
             <div className="flex items-center space-x-2 text-cyan-300 font-semibold">
               <Compass className="w-4 h-4 text-cyan-400" />
-              <h3>A. 30-Second Interactive Walkthrough</h3>
+              <h3>A. Quick Interactive Walkthrough</h3>
             </div>
             <ol className="space-y-1.5 pl-4 list-decimal text-zinc-300 bg-zinc-950/70 border border-zinc-800/80 rounded-xl p-3.5 pl-7">
               <li>
-                Click <strong className="text-cyan-300">&quot;Try 30s Demo&quot;</strong> to instantly load realistic meeting notes + 1 masked PII + 1 schedule conflict (0ms, no API key required).
+                Click <strong className="text-cyan-300">&quot;Try Live Demo&quot;</strong> to instantly load realistic meeting notes + 2 masked PII items + 1 schedule conflict (0ms, no API key required).
               </li>
               <li>
                 Inspect the <strong className="text-zinc-100">Visual Mini-Timeline</strong> on the conflicting card, then click <strong className="text-amber-300">&quot;Move to Next Free Slot&quot;</strong> to shift the event into an open slot.
@@ -134,7 +134,7 @@ export const JudgeGuideModal: React.FC<JudgeGuideModalProps> = ({
             className="w-full sm:w-auto inline-flex items-center justify-center space-x-1.5 text-xs font-semibold px-4 py-2.5 sm:py-2 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white transition-colors cursor-pointer shadow-lg shadow-cyan-600/20 whitespace-nowrap"
           >
             <Zap className="w-3.5 h-3.5 flex-shrink-0" />
-            <span>Launch 30s Demo</span>
+            <span>Try Live Demo</span>
           </button>
         </div>
       </div>

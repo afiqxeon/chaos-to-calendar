@@ -1,0 +1,17 @@
+{
+  "name": "Chaos-to-Calendar",
+  "short_name": "Chaos2Cal",
+  "description": "Privacy-first AI utility that turns unstructured notes into prioritized tasks and RFC 5545 .ics calendar events.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0a0a0a",
+  "theme_color": "#10b981",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

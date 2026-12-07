@@ -344,7 +344,7 @@ export const NoteInputArea: React.FC<NoteInputAreaProps> = ({
               title="Instant 0ms interactive demo with PII masking & schedule conflict"
             >
               <Zap className="w-3.5 h-3.5 text-cyan-400 flex-shrink-0" />
-              <span>Try 30s Demo</span>
+              <span>Try Live Demo</span>
             </button>
 
             {/* Scenario Selector Dropdown Trigger */}

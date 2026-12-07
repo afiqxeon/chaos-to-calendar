@@ -1,5 +1,5 @@
 import { describe, it, expect } from "bun:test";
-import { buildIcsContent, escapeIcsText, formatIcsUtc, formatIcsDate } from "../src/utils/ics";
+import { buildGoogleCalendarUrl, buildIcsContent, escapeIcsText, formatIcsUtc, formatIcsDate } from "../src/utils/ics";
 import { CalendarEvent } from "../src/types";
 
 describe("RFC 5545 Calendar Generation Verification", () => {
@@ -120,6 +120,41 @@ describe("RFC 5545 Calendar Generation Verification", () => {
     expect(veventCount).toBe(2);
     expect(ics).toContain("SUMMARY:Call Alice");
     expect(ics).toContain("SUMMARY:[Deadline] Fix Bug");
+  });
+
+  it("builds a Zero-OAuth Google Calendar URL with UTC dates and default 1h fallback", () => {
+    const eventWithEnd: CalendarEvent = {
+      id: "gcal-1",
+      title: "Architecture Review",
+      startIso: "2026-10-27T10:00:00.000Z",
+      endIso: "2026-10-27T11:30:00.000Z",
+      isAllDay: false,
+      durationMinutes: 90,
+      description: "Discuss Q4 roadmap",
+      location: "Room 4B",
+      type: "meeting"
+    };
+
+    const url1 = new URL(buildGoogleCalendarUrl(eventWithEnd));
+    expect(url1.origin + url1.pathname).toBe("https://calendar.google.com/calendar/render");
+    expect(url1.searchParams.get("action")).toBe("TEMPLATE");
+    expect(url1.searchParams.get("text")).toBe("Architecture Review");
+    expect(url1.searchParams.get("dates")).toBe("20261027T100000Z/20261027T113000Z");
+    expect(url1.searchParams.get("details")).toBe("Discuss Q4 roadmap");
+    expect(url1.searchParams.get("location")).toBe("Room 4B");
+
+    const eventMissingEnd: CalendarEvent = {
+      id: "gcal-2",
+      title: "Quick Sync",
+      startIso: "2026-10-27T14:00:00.000Z",
+      endIso: "",
+      isAllDay: false,
+      durationMinutes: 0,
+      type: "event"
+    };
+
+    const url2 = new URL(buildGoogleCalendarUrl(eventMissingEnd));
+    expect(url2.searchParams.get("dates")).toBe("20261027T140000Z/20261027T150000Z");
   });
 });
 

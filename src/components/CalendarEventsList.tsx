@@ -1,7 +1,7 @@
 import React, { useRef, useState } from "react";
-import { Calendar, Download, Clock, MapPin, CalendarDays, AlertTriangle, CalendarCheck2, X, ArrowRightCircle, Pencil, Check } from "lucide-react";
+import { Calendar, Download, Clock, MapPin, CalendarDays, AlertTriangle, CalendarCheck2, X, ArrowRightCircle, Pencil, Check, ExternalLink } from "lucide-react";
 import { CalendarEvent } from "../types";
-import { downloadIcs } from "../utils/ics";
+import { buildGoogleCalendarUrl, downloadIcs } from "../utils/ics";
 import { ConflictInfo, ParsedEvent } from "../utils/conflict";
 import { ConflictMiniTimeline } from "./ConflictMiniTimeline";
 
@@ -390,7 +390,7 @@ export const CalendarEventsList: React.FC<CalendarEventsListProps> = ({
                     )}
                   </div>
 
-                  <div className="flex items-center space-x-1.5 flex-shrink-0">
+                  <div className="flex flex-wrap sm:flex-nowrap items-center justify-end gap-1.5 flex-shrink-0">
                     <button
                       type="button"
                       onClick={() => (isEditing ? setEditingEventId(null) : startEditingEvent(event))}
@@ -404,10 +404,21 @@ export const CalendarEventsList: React.FC<CalendarEventsListProps> = ({
                       <Pencil className="w-3 h-3" />
                     </button>
 
+                    <a
+                      href={buildGoogleCalendarUrl(event)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="flex items-center space-x-1 text-xs font-mono text-zinc-300 hover:text-cyan-300 bg-zinc-900 hover:bg-zinc-850 border border-zinc-700/80 hover:border-cyan-500/40 px-2.5 py-1.5 rounded-md transition-all shadow-sm whitespace-nowrap"
+                      title="Open in Google Calendar (Zero-OAuth)"
+                    >
+                      <ExternalLink className="w-3 h-3 text-cyan-400" />
+                      <span>Google Cal</span>
+                    </a>
+
                     <button
                       type="button"
                       onClick={() => handleDownloadSingle(event)}
-                      className="flex items-center space-x-1 text-xs font-mono text-zinc-300 hover:text-emerald-300 bg-zinc-900 hover:bg-zinc-850 border border-zinc-700/80 hover:border-emerald-500/40 px-2.5 py-1.5 rounded-md transition-all cursor-pointer shadow-sm"
+                      className="flex items-center space-x-1 text-xs font-mono text-zinc-300 hover:text-emerald-300 bg-zinc-900 hover:bg-zinc-850 border border-zinc-700/80 hover:border-emerald-500/40 px-2.5 py-1.5 rounded-md transition-all cursor-pointer shadow-sm whitespace-nowrap"
                       title="Download this event as .ics"
                     >
                       <Download className="w-3 h-3 text-emerald-400" />

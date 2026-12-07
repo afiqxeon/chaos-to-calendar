@@ -7,6 +7,7 @@ COPY package.json bun.lock ./
 RUN bun install --frozen-lockfile
 
 COPY tsconfig.json vite.config.ts tailwind.config.js postcss.config.js index.html ./
+COPY public ./public
 COPY src ./src
 COPY tests ./tests
 COPY server.ts ./

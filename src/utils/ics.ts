@@ -108,3 +108,37 @@ export function downloadIcs(filename: string, events: CalendarEvent[]): void {
   URL.revokeObjectURL(url);
 }
 
+/**
+ * Builds a Zero-OAuth Google Calendar event creation URL with UTC YYYYMMDDTHHMMSSZ dates.
+ * Defaults to a 1-hour duration if endIso is missing/invalid or not after startIso.
+ */
+export function buildGoogleCalendarUrl(event: CalendarEvent): string {
+  const startDate = new Date(event.startIso);
+  const validStart = isNaN(startDate.getTime()) ? new Date() : startDate;
+
+  let endDate = new Date(event.endIso);
+  if (isNaN(endDate.getTime()) || endDate.getTime() <= validStart.getTime()) {
+    const fallbackMs =
+      event.durationMinutes && event.durationMinutes > 0
+        ? event.durationMinutes * 60 * 1000
+        : 60 * 60 * 1000;
+    endDate = new Date(validStart.getTime() + fallbackMs);
+  }
+
+  const params = new URLSearchParams({
+    action: "TEMPLATE",
+    text: event.title,
+    dates: `${formatIcsUtc(validStart)}/${formatIcsUtc(endDate)}`
+  });
+
+  if (event.description?.trim()) {
+    params.set("details", event.description.trim());
+  }
+
+  if (event.location?.trim()) {
+    params.set("location", event.location.trim());
+  }
+
+  return `https://calendar.google.com/calendar/render?${params.toString()}`;
+}
+

@@ -4,10 +4,12 @@ import { NoteInputArea } from "./components/NoteInputArea";
 import { ActionItemsList } from "./components/ActionItemsList";
 import { CalendarEventsList } from "./components/CalendarEventsList";
 import { AiSettingsModal } from "./components/AiSettingsModal";
-import { JudgeGuideModal } from "./components/JudgeGuideModal";
+import { ArchitectureModal } from "./components/ArchitectureModal";
+import { HistoryModal } from "./components/HistoryModal";
 import { ConfirmModal, ConfirmModalVariant } from "./components/ConfirmModal";
 import { AiSettings, clearAiSettings, loadAiSettings, saveAiSettings } from "./lib/aiSettings";
 import { buildInteractiveDemoScenario, DEMO_NOTES } from "./lib/demoScenario";
+import { clearHistory, deleteHistoryEntry, HistoryEntry, loadHistory, saveHistoryEntry } from "./lib/history";
 import { SAMPLE_PRESETS } from "./utils/samples";
 import { ActionTask, CalendarEvent } from "./types";
 import { scrubPii, restorePii } from "./utils/privacy";
@@ -30,7 +32,9 @@ export const App: React.FC = () => {
   const [appMode, setAppMode] = useState<"demo" | "production">("production");
   const [byokSettings, setByokSettings] = useState<AiSettings | null>(() => loadAiSettings());
   const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(false);
-  const [isJudgeModalOpen, setIsJudgeModalOpen] = useState<boolean>(false);
+  const [isArchitectureModalOpen, setIsArchitectureModalOpen] = useState<boolean>(false);
+  const [isHistoryOpen, setIsHistoryOpen] = useState<boolean>(false);
+  const [historyEntries, setHistoryEntries] = useState<HistoryEntry[]>(() => loadHistory());
   const [confirmDialog, setConfirmDialog] = useState<{
     title: string;
     message: string;
@@ -253,7 +257,7 @@ export const App: React.FC = () => {
 
     setConfirmDialog({
       title: "Replace current workspace?",
-      message: "Loading the 30s demo will overwrite your current notes and clear existing results.",
+      message: "Loading the live demo will overwrite your current notes and clear existing results.",
       confirmLabel: "Replace",
       variant: "warning",
       onConfirm: executeTryDemo
@@ -361,6 +365,15 @@ export const App: React.FC = () => {
       setProvider(data.provider || null);
       setFallbackReason(data.fallbackReason || null);
       setHasProcessed(true);
+
+      const updatedHistory = saveHistoryEntry({
+        notes: trimmed || "[Image Note]",
+        result: { tasks: restoredTasks, events: restoredEvents },
+        mode: data.source === "llm" ? "ai" : "offline",
+        provider: data.provider || null,
+        piiCount: maskedCount
+      });
+      setHistoryEntries(updatedHistory);
     } catch (err: any) {
       console.error("Processing failed:", err);
       setServerError(err.message || "Failed to process notes. Make sure the local server is running on port 3001.");
@@ -369,18 +382,66 @@ export const App: React.FC = () => {
     }
   };
 
+  const applyHistoryEntry = (entry: HistoryEntry) => {
+    setImageBase64(null);
+    setImageMimeType(null);
+    clearProcessingResults();
+    setNotes(entry.notes);
+    setTasks(entry.result.tasks);
+    setEvents(entry.result.events);
+    setPiiMaskedCount(entry.piiCount);
+    setSource(entry.mode === "ai" ? "llm" : "parser");
+    setProvider(entry.provider ?? null);
+    setHasProcessed(true);
+    setIsHistoryOpen(false);
+  };
+
+  const handleSelectHistoryEntry = (entry: HistoryEntry) => {
+    if (!hasCustomOrProcessedWork) {
+      applyHistoryEntry(entry);
+      return;
+    }
+
+    setConfirmDialog({
+      title: "Load from history?",
+      message: "Loading this history item will overwrite your current notes and clear existing results.",
+      confirmLabel: "Load",
+      variant: "warning",
+      onConfirm: () => applyHistoryEntry(entry)
+    });
+  };
+
+  const handleDeleteHistoryEntry = (id: string) => {
+    setHistoryEntries(deleteHistoryEntry(id));
+  };
+
+  const handleClearHistory = () => {
+    setHistoryEntries(clearHistory());
+  };
+
   return (
     <div className="min-h-screen bg-zinc-950 text-zinc-100 flex flex-col font-sans">
       <Header
         aiEnabled={aiEnabled}
+        historyCount={historyEntries.length}
         onOpenAiSettings={() => setIsSettingsOpen(true)}
-        onOpenJudgeGuide={() => setIsJudgeModalOpen(true)}
+        onOpenArchitecture={() => setIsArchitectureModalOpen(true)}
+        onOpenHistory={() => setIsHistoryOpen(true)}
       />
 
-      <JudgeGuideModal
-        isOpen={isJudgeModalOpen}
-        onClose={() => setIsJudgeModalOpen(false)}
+      <ArchitectureModal
+        isOpen={isArchitectureModalOpen}
+        onClose={() => setIsArchitectureModalOpen(false)}
         onStartDemo={handleTryDemo}
+      />
+
+      <HistoryModal
+        isOpen={isHistoryOpen}
+        entries={historyEntries}
+        onClose={() => setIsHistoryOpen(false)}
+        onSelectEntry={handleSelectHistoryEntry}
+        onDeleteEntry={handleDeleteHistoryEntry}
+        onClearHistory={handleClearHistory}
       />
 
       <ConfirmModal
@@ -582,8 +643,30 @@ export const App: React.FC = () => {
         )}
       </main>
 
-      <footer className="border-t border-zinc-900 py-4 text-center text-xs text-zinc-500">
-        <p>Built for Devpost Learn: Build With AI: Basics — Proof of Concept</p>
+      <footer className="border-t border-zinc-900 py-4 px-4 text-center text-xs text-zinc-500">
+        <p className="flex flex-wrap items-center justify-center gap-x-2 gap-y-1">
+          <span>Built by Taufiqurrohman</span>
+          <span aria-hidden="true">•</span>
+          <a
+            href="https://kodepro.id"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-zinc-300 hover:text-emerald-400 transition-colors"
+          >
+            kodepro.id
+          </a>
+          <span aria-hidden="true">•</span>
+          <a
+            href="https://github.com/afiqxeon/chaos-to-calendar"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-zinc-300 hover:text-cyan-400 transition-colors"
+          >
+            GitHub
+          </a>
+          <span aria-hidden="true">•</span>
+          <span>Portfolio Project</span>
+        </p>
       </footer>
     </div>
   );

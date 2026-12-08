@@ -147,12 +147,69 @@ export function createGeminiAdapter(apiKey: string, model = process.env.GEMINI_M
             }
           ],
           generationConfig: {
-            responseMimeType: "application/json"
+            temperature: 0,
+            maxOutputTokens: 2048,
+            responseMimeType: "application/json",
+            responseSchema: {
+              type: "OBJECT",
+              properties: {
+                tasks: {
+                  type: "ARRAY",
+                  items: {
+                    type: "OBJECT",
+                    properties: {
+                      id: { type: "STRING" },
+                      title: { type: "STRING" },
+                      priority: { type: "STRING", enum: ["High", "Medium", "Low"] },
+                      reasoning: {
+                        type: "STRING",
+                        nullable: true,
+                        description:
+                          "Ultra-short 6 to 12 word summary of why this task matters. Never exceed 80 characters."
+                      },
+                      dueAt: {
+                        type: "STRING",
+                        nullable: true,
+                        description:
+                          "ISO 8601 UTC timestamp if the task has an explicit deadline, otherwise null"
+                      }
+                    },
+                    required: ["id", "title", "priority"]
+                  }
+                },
+                events: {
+                  type: "ARRAY",
+                  items: {
+                    type: "OBJECT",
+                    properties: {
+                      id: { type: "STRING" },
+                      title: { type: "STRING" },
+                      startIso: { type: "STRING" },
+                      endIso: { type: "STRING" },
+                      isAllDay: { type: "BOOLEAN" },
+                      durationMinutes: { type: "NUMBER" },
+                      type: { type: "STRING", enum: ["meeting", "deadline", "event"] },
+                      description: { type: "STRING", nullable: true },
+                      location: { type: "STRING", nullable: true }
+                    },
+                    required: ["id", "title", "startIso", "endIso", "isAllDay", "durationMinutes", "type"]
+                  }
+                }
+              },
+              required: ["tasks", "events"]
+            }
           }
         })
       });
 
-      return data.candidates?.[0]?.content?.parts?.[0]?.text || "";
+      const candidateParts = data.candidates?.[0]?.content?.parts;
+      if (Array.isArray(candidateParts)) {
+        return candidateParts
+          .filter((p: any) => !p?.thought && typeof p?.text === "string")
+          .map((p: any) => p.text)
+          .join("");
+      }
+      return "";
     }
   };
 }
@@ -190,6 +247,8 @@ export function createOpenAiAdapter(
         },
         body: JSON.stringify({
           model,
+          temperature: 0,
+          max_tokens: 2048,
           response_format: { type: "json_object" },
           messages: [
             { role: "system", content: systemPrompt },
@@ -240,7 +299,8 @@ export function createAnthropicAdapter(
         },
         body: JSON.stringify({
           model,
-          max_tokens: 1500,
+          temperature: 0,
+          max_tokens: 2048,
           system: systemPrompt,
           messages: [{ role: "user", content: userContent }]
         })

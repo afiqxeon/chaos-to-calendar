@@ -1,11 +1,23 @@
 import { z } from "zod";
 
+const OptionalNullableString = z
+  .string()
+  .nullish()
+  .transform(v => {
+    if (v === null || v === undefined) return undefined;
+    const trimmed = v.trim();
+    if (!trimmed || trimmed.toLowerCase() === "null") return undefined;
+    return trimmed;
+  });
+
 export const ActionTaskSchema = z.object({
   id: z.string(),
   title: z.string(),
   priority: z.enum(["High", "Medium", "Low"]),
-  reasoning: z.string().optional(),
-  completed: z.boolean().optional()
+  reasoning: OptionalNullableString,
+  completed: z.boolean().optional(),
+  scheduledEventId: z.string().optional(),
+  dueAt: OptionalNullableString
 });
 
 export const ExportActionSchema = z.enum(["google", "outlook", "ics"]);
@@ -18,8 +30,8 @@ export const CalendarEventSchema = z.object({
   endIso: z.string(),
   isAllDay: z.boolean(),
   durationMinutes: z.number(),
-  description: z.string().optional(),
-  location: z.string().optional(),
+  description: OptionalNullableString,
+  location: OptionalNullableString,
   type: z.enum(["meeting", "deadline", "event"]),
   addedToCalendar: z.boolean().optional(),
   lastExportAction: ExportActionSchema.optional()

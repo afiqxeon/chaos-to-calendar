@@ -11,6 +11,14 @@ import {
   testProviderConnection
 } from "./src/server/llm-adapters";
 import { fetchIcalFeed, IcalProxyError } from "./src/server/ical-proxy";
+import {
+  alignExtractionWeekdays,
+  applyCompletenessSafeguard,
+  applyDueAtFallback,
+  extractWithRuleEngine,
+  normalizeTimezoneOffsetGuard,
+  sanitizeExtractionResult
+} from "./src/utils/extraction";
 
 const PORT = Number(process.env.PORT) || 3001;
 const DIST_DIR = join(process.cwd(), "dist");
@@ -18,322 +26,6 @@ const HAS_DIST = existsSync(join(DIST_DIR, "index.html"));
 const ALLOWED_IMAGE_MIME_TYPES = ["image/png", "image/jpeg", "image/webp"] as const;
 type AllowedImageMimeType = (typeof ALLOWED_IMAGE_MIME_TYPES)[number];
 const MAX_IMAGE_BYTES = 4 * 1024 * 1024; // 4MB
-
-/**
- * Extract calendar date/time parts of an instant in a specific IANA timezone.
- * Falls back to UTC if an invalid timezone string is provided.
- */
-function getZonedDateParts(date: Date, timeZone: string): {
-  year: number;
-  month: number;
-  day: number;
-  hour: number;
-  minute: number;
-  second: number;
-  dayOfWeek: number;
-} {
-  let validTz = timeZone;
-  try {
-    Intl.DateTimeFormat(undefined, { timeZone: validTz });
-  } catch {
-    validTz = "UTC";
-  }
-
-  const formatter = new Intl.DateTimeFormat("en-US", {
-    timeZone: validTz,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-    hour12: false,
-    weekday: "short"
-  });
-
-  const parts = formatter.formatToParts(date);
-  const getPart = (type: string) => parts.find(p => p.type === type)?.value || "";
-
-  const weekdayMap: Record<string, number> = {
-    Sun: 0,
-    Mon: 1,
-    Tue: 2,
-    Wed: 3,
-    Thu: 4,
-    Fri: 5,
-    Sat: 6
-  };
-
-  let hour = parseInt(getPart("hour"), 10);
-  if (hour === 24) hour = 0;
-
-  return {
-    year: parseInt(getPart("year"), 10),
-    month: parseInt(getPart("month"), 10),
-    day: parseInt(getPart("day"), 10),
-    hour,
-    minute: parseInt(getPart("minute"), 10),
-    second: parseInt(getPart("second"), 10),
-    dayOfWeek: weekdayMap[getPart("weekday")] ?? date.getUTCDay()
-  };
-}
-
-/**
- * Convert a wall-clock date/time in a specific IANA timezone to a UTC Date.
- */
-function zonedTimeToUtc(
-  year: number,
-  month: number,
-  day: number,
-  hour: number,
-  minute: number,
-  timeZone: string
-): Date {
-  const utcGuess = Date.UTC(year, month - 1, day, hour, minute, 0, 0);
-  const firstParts = getZonedDateParts(new Date(utcGuess), timeZone);
-  const firstAsUtc = Date.UTC(
-    firstParts.year,
-    firstParts.month - 1,
-    firstParts.day,
-    firstParts.hour,
-    firstParts.minute,
-    firstParts.second,
-    0
-  );
-  const offset1 = firstAsUtc - utcGuess;
-  const candidate = utcGuess - offset1;
-
-  // Second pass handles DST transitions accurately
-  const secondParts = getZonedDateParts(new Date(candidate), timeZone);
-  const secondAsUtc = Date.UTC(
-    secondParts.year,
-    secondParts.month - 1,
-    secondParts.day,
-    secondParts.hour,
-    secondParts.minute,
-    secondParts.second,
-    0
-  );
-  const offset2 = secondAsUtc - candidate;
-  return new Date(utcGuess - offset2);
-}
-
-/**
- * Smart natural language date & task extraction fallback
- * Resolves relative dates anchored to a specific reference date and timezone
- */
-function extractWithRuleEngine(
-  notes: string,
-  anchorDate: Date,
-  timezone: string
-): { tasks: ActionTask[]; events: CalendarEvent[] } {
-  // Support both bulleted lines and continuous conversational paragraphs
-  const rawSegments = notes.includes("\n")
-    ? notes.split(/\n+/).flatMap(l => {
-        // If line is not a bullet point and has multiple sentences, split into sentences
-        if (!/^[-*•\d\.]+\s+/.test(l) && l.includes(". ")) {
-          return l.split(/(?<=[.!?])\s+/);
-        }
-        return [l];
-      })
-    : notes.split(/(?<=[.!?])\s+/);
-
-  const lines = rawSegments.map(l => l.trim()).filter(Boolean);
-  const tasks: ActionTask[] = [];
-  const events: CalendarEvent[] = [];
-
-  const anchorParts = getZonedDateParts(anchorDate, timezone);
-
-  // Helper to get calendar (year, month, day) offset by deltaDays in user's timezone
-  const addZonedDays = (deltaDays: number) => {
-    const shifted = new Date(Date.UTC(anchorParts.year, anchorParts.month - 1, anchorParts.day + deltaDays));
-    return {
-      year: shifted.getUTCFullYear(),
-      month: shifted.getUTCMonth() + 1,
-      day: shifted.getUTCDate()
-    };
-  };
-
-  // Helper to get next day of week (0 = Sunday, 1 = Monday, ..., 5 = Friday, 6 = Saturday) in user's timezone
-  const getNextDayOfWeek = (targetDay: number) => {
-    let distance = targetDay - anchorParts.dayOfWeek;
-    if (distance <= 0) distance += 7;
-    return addZonedDays(distance);
-  };
-
-  let idCounter = 1;
-
-  const actionVerbs = [
-    "fix", "resolve", "patch", "debug",
-    "send", "email", "forward", "share",
-    "submit", "file", "upload",
-    "review", "audit", "check", "inspect",
-    "schedule", "hold", "host", "book", "set up", "jump on",
-    "update", "edit", "revise", "rewrite",
-    "prepare", "prep", "draft", "write", "create",
-    "deploy", "release", "ship", "merge",
-    "discuss", "sync", "meet", "call",
-    "clean", "clean up", "renew", "refactor", "research", "buy", "pay"
-  ];
-
-  for (const line of lines) {
-    const lower = line.toLowerCase();
-
-    // Rule 1: Strictly ignore greetings, document titles, meeting headers, metadata, and lines ending with colons
-    if (
-      (line.endsWith(":") && !lower.includes("reminder") && !lower.includes("todo")) ||
-      lower.startsWith("#") ||
-      lower.startsWith("title:") ||
-      lower.startsWith("hey team") ||
-      lower.startsWith("hi all") ||
-      lower.startsWith("hello team") ||
-      lower === "meeting notes" ||
-      lower === "team sync & sprint wrap-up notes:" ||
-      lower.includes("agenda:") ||
-      lower.includes("attendees:") ||
-      lower.includes("action items:")
-    ) {
-      continue;
-    }
-
-    const isBulleted = /^[-*•\d\.]+\s+/.test(line);
-    let cleanTitle = line.replace(/^[-*•\d\.]+\s*/, "").trim();
-    // Clean up conversational lead-ins if present
-    cleanTitle = cleanTitle.replace(/^(Hey team!\s*Quick reminder:\s*|Quick reminder:\s*|Also don't forget to\s*|Also make sure to\s*|Please\s*)/i, "").trim();
-    if (!cleanTitle) continue;
-
-    const lowerClean = cleanTitle.toLowerCase();
-
-    // Rule 2: Only extract actual actionable tasks containing an actionable verb, assignee, or explicit task
-    const hasActionVerb = actionVerbs.some(verb => 
-      new RegExp(`\\b${verb}\\b`, "i").test(lowerClean)
-    );
-    const hasAssignee = /^[A-Z][a-z]+,?\s+(please\s+)?(to\s+)?\w+/i.test(cleanTitle) || /\b(assigned to|owner:)/i.test(lowerClean);
-    const isExplicitTask = lowerClean.includes("todo") || lowerClean.includes("task") || lowerClean.includes("pr ") || lowerClean.includes("bug") || lowerClean.startsWith("i need to") || lowerClean.startsWith("need to");
-
-    if (!isBulleted && !hasActionVerb && !hasAssignee && !isExplicitTask) {
-      continue;
-    }
-
-    // Determine priority
-    let priority: "High" | "Medium" | "Low" = "Medium";
-    if (
-      lower.includes("urgent") ||
-      lower.includes("asap") ||
-      lower.includes("bug") ||
-      lower.includes("auth") ||
-      lower.includes("critical") ||
-      lower.includes("tomorrow")
-    ) {
-      priority = "High";
-    } else if (
-      lower.includes("sync") ||
-      lower.includes("discuss") ||
-      lower.includes("proposal") ||
-      lower.includes("review") ||
-      lower.includes("sow")
-    ) {
-      priority = "Medium";
-    } else {
-      priority = "Low";
-    }
-
-    // Add as action task
-    tasks.push({
-      id: `task-${idCounter++}`,
-      title: cleanTitle,
-      priority,
-      reasoning: priority === "High" ? "Urgent timeline or critical item" : "Actionable task from notes"
-    });
-
-    // Detect Calendar Events
-    // 1. Tomorrow detection
-    if (lower.includes("tomorrow")) {
-      const tomorrowCal = addZonedDays(1);
-
-      // Check for time: e.g. "2 pm", "14:00"
-      let hours = 14; // Default to 2 PM if mentioned or afternoon
-      let minutes = 0;
-      const timeMatch = lower.match(/(\d{1,2})(?::(\d{2}))?\s*(am|pm)?/);
-      if (timeMatch) {
-        let h = parseInt(timeMatch[1], 10);
-        const m = timeMatch[2] ? parseInt(timeMatch[2], 10) : 0;
-        const isPm = timeMatch[3] === "pm" || lower.includes("pm");
-        if (isPm && h < 12) h += 12;
-        if (!isPm && timeMatch[3] === "am" && h === 12) h = 0;
-        hours = h;
-        minutes = m;
-      }
-
-      const start = zonedTimeToUtc(tomorrowCal.year, tomorrowCal.month, tomorrowCal.day, hours, minutes, timezone);
-      const end = new Date(start.getTime() + 30 * 60 * 1000);
-
-      events.push({
-        id: `evt-${idCounter++}`,
-        title: cleanTitle.length > 40 ? `${cleanTitle.slice(0, 37)}...` : cleanTitle,
-        startIso: start.toISOString(),
-        endIso: end.toISOString(),
-        isAllDay: false,
-        durationMinutes: 30,
-        type: lower.includes("bug") || lower.includes("due") ? "deadline" : "meeting",
-        description: `Extracted from notes: ${line}`
-      });
-    }
-    // 2. Day of week detection (e.g. Friday, Monday)
-    else if (lower.includes("friday")) {
-      const fridayCal = getNextDayOfWeek(5);
-      const isDeadline = lower.includes("due") || lower.includes("by friday") || lower.includes("before friday") || lower.includes("proposal") || lower.includes("invoice") || lower.includes("pay");
-
-      if (isDeadline) {
-        // 30 min block ending at 5 PM (16:30 - 17:00) in user's timezone per PRD
-        const startFriday = zonedTimeToUtc(fridayCal.year, fridayCal.month, fridayCal.day, 16, 30, timezone);
-        const endFriday = new Date(startFriday.getTime() + 30 * 60 * 1000);
-        events.push({
-          id: `evt-${idCounter++}`,
-          title: `[Deadline] ${cleanTitle.replace(/due|by\s+friday/gi, "").trim() || "Client Proposal"}`,
-          startIso: startFriday.toISOString(),
-          endIso: endFriday.toISOString(),
-          isAllDay: false,
-          durationMinutes: 30,
-          type: "deadline",
-          description: `Deadline from notes: ${line}`
-        });
-      } else {
-        // All-day event
-        const pad = (n: number) => n.toString().padStart(2, "0");
-        const dateStr = `${fridayCal.year}-${pad(fridayCal.month)}-${pad(fridayCal.day)}`;
-        events.push({
-          id: `evt-${idCounter++}`,
-          title: cleanTitle,
-          startIso: dateStr,
-          endIso: dateStr,
-          isAllDay: true,
-          durationMinutes: 1440,
-          type: "event",
-          description: line
-        });
-      }
-    }
-    else if (lower.includes("monday")) {
-      const mondayCal = getNextDayOfWeek(1);
-      const startMonday = zonedTimeToUtc(mondayCal.year, mondayCal.month, mondayCal.day, 10, 0, timezone);
-      const endMonday = new Date(startMonday.getTime() + 30 * 60 * 1000);
-
-      events.push({
-        id: `evt-${idCounter++}`,
-        title: cleanTitle.includes("sync") ? cleanTitle : `Sync: ${cleanTitle}`,
-        startIso: startMonday.toISOString(),
-        endIso: endMonday.toISOString(),
-        isAllDay: false,
-        durationMinutes: 30,
-        type: "meeting",
-        description: `Meeting sync: ${line}`
-      });
-    }
-  }
-
-  return { tasks, events };
-}
 
 /**
  * Main Bun Server
@@ -563,22 +255,32 @@ const server = Bun.serve({
             const systemPrompt = `You are Chaos-to-Calendar, an expert task extractor and calendar normalizer.
 You extract action items with priorities and normalize dates/times relative to the given reference anchor timestamp.
 
-CRITICAL CONTEXT:
+CRITICAL TIMEZONE RULE:
 - Anchor Timestamp (NOW): ${anchorTimestamp}
-- User Timezone: ${timezone}
+- User Local Timezone: ${timezone}
+- Unless the notes specify an explicit timezone, ALL times in the notes are in the user's LOCAL timezone (${timezone}).
+- You MUST either return ISO 8601 timestamps with the user's local offset (e.g. "2026-12-09T15:00:00+07:00" for 3 PM in Asia/Jakarta) OR convert from ${timezone} to UTC accurately (e.g. 3 PM Asia/Jakarta = "2026-12-09T08:00:00.000Z").
+- NEVER label a local wall-clock hour directly with "Z" (e.g. do NOT write "15:00:00Z" for 3 PM Asia/Jakarta).
 
-RULES FOR ACTION ITEMS:
-1. ONLY extract actual actionable tasks that contain an actionable verb (e.g. fix, resolve, send, submit, review, schedule, prepare, draft, update, deploy, sync), an assigned person/owner (e.g. "Alice to update..."), or an explicit checklist item.
-2. STRICTLY IGNORE document titles, meeting headers, section intros, metadata, and lines ending with colons (e.g. "Team Sync & Sprint Wrap-up Notes:", "Agenda:", "Action Items:", "Meeting Notes:"). These are headers and organizational context, NEVER actionable tasks.
-3. Assign priority: "High" (urgent, bugs, near-term deadlines), "Medium" (standard tasks, reviews, syncs), "Low" (backlog, nice-to-haves).
+COMPLETENESS RULE:
+- Extract ALL actionable items from the notes — NEVER skip any bullet point or sentence.
+- EVERY distinct bullet point or work clause (including tasks WITHOUT an explicit date/deadline, e.g. "Prepare internal pricing review and follow up with legal ops before kickoff") MUST be its own separate item in "tasks" — NEVER merge a separate task into another task's "reasoning".
+- Every meeting, call, or appointment with an explicit day/time (e.g. "Wednesday 3 PM") MUST be included in "events".
+- Every deliverable or work item MUST be included in "tasks" (with "dueAt" populated if it has a deadline, without duplicating into "events").
 
-RULES FOR CALENDAR EVENTS:
-1. Extract calendar events:
-   - For meetings without end time (e.g. "Monday 10 AM"): set duration to 30 minutes.
-   - For deadlines (e.g. "due Friday 5 PM"): set 30-minute block ending at the deadline, with title prefixed with "[Deadline]".
-   - For date-only items (no time specified): set isAllDay: true and startIso/endIso to "YYYY-MM-DD".
+RULES FOR ACTION ITEMS (TASKS + DEADLINES):
+1. Extract ALL actionable work/deliverables into "tasks", INCLUDING tasks with deadlines (e.g. "Send SOW due Friday 5 PM", "Pay invoice by Friday 5 PM", "Fix login bug by tomorrow 2 PM").
+2. When a task has a deadline/due date, populate "dueAt" as an ISO 8601 UTC timestamp (e.g. "2026-12-11T17:00:00.000Z") on that task — NEVER duplicate a task deadline into "events".
+3. STRICTLY IGNORE document titles, meeting headers, section intros, metadata, and lines ending with colons (e.g. "Team Sync & Sprint Wrap-up Notes:", "Agenda:", "Action Items:", "Meeting Notes:").
+4. Assign priority: "High" (urgent, bugs, near-term deadlines), "Medium" (standard tasks, reviews, syncs), "Low" (backlog, nice-to-haves).
+5. For "reasoning", write ONLY one concise user-facing sentence (max 15 words) explaining the task context or priority. NEVER include step-by-step math, UTC conversions, timestamps, or internal monologue like "Wait" or "Let's check".
+
+RULES FOR CALENDAR EVENTS (MEETINGS / CALLS / SESSIONS ONLY):
+1. "events" MUST ONLY contain real time-bound schedule blocks (meetings, calls, appointments, interviews, live sessions). Do NOT put standalone task deadlines in "events".
+   - For meetings/calls without an explicit end time (e.g. "Monday 10 AM"): set duration to 30 minutes.
+   - For date-only schedule items (no time specified): set isAllDay: true and startIso/endIso to "YYYY-MM-DD".
    - For timed events: output full ISO 8601 strings in UTC (e.g. "2026-10-26T10:00:00.000Z").
-2. DO NOT create calendar events out of document titles or general meeting headers.
+2. DO NOT create calendar events out of document titles, general meeting headers, or task deadlines.
 
 PRIVACY PLACEHOLDER RULE:
 IMPORTANT: The input may contain privacy placeholders like [EMAIL_1], [PHONE_1], [SECRET_1], etc. You MUST preserve these exact placeholder tokens verbatim inside the relevant event "description" (and task "reasoning" or "title" when contact info is mentioned). Do NOT omit, alter, or strip them.
@@ -586,7 +288,7 @@ IMPORTANT: The input may contain privacy placeholders like [EMAIL_1], [PHONE_1],
 OUTPUT FORMAT: Respond ONLY with a valid JSON object matching this schema with NO markdown codeblocks or extra text:
 {
   "tasks": [
-    { "id": "t1", "title": "string", "priority": "High" | "Medium" | "Low", "reasoning": "string" }
+    { "id": "t1", "title": "string", "priority": "High" | "Medium" | "Low", "reasoning": "string", "dueAt": "optional ISO 8601 UTC string" }
   ],
   "events": [
     {
@@ -596,7 +298,7 @@ OUTPUT FORMAT: Respond ONLY with a valid JSON object matching this schema with N
       "endIso": "ISO 8601 string or YYYY-MM-DD",
       "isAllDay": boolean,
       "durationMinutes": number,
-      "type": "meeting" | "deadline" | "event",
+      "type": "meeting" | "event",
       "description": "optional notes",
       "location": "optional location or link"
     }
@@ -617,6 +319,10 @@ OUTPUT FORMAT: Respond ONLY with a valid JSON object matching this schema with N
               source = "llm";
               provider = llmAdapter.provider;
             } else {
+              const issueSummary = validated.error.issues
+                .map(i => `${i.path.join(".") || "root"}: ${i.message}`)
+                .join("; ");
+              console.warn(`LLM schema validation failed (${llmAdapter.provider}): ${issueSummary}`);
               fallbackReason = "ERROR";
               failedProvider = llmAdapter.provider;
             }
@@ -628,7 +334,8 @@ OUTPUT FORMAT: Respond ONLY with a valid JSON object matching this schema with N
               fallbackReason = "ERROR";
               failedProvider = llmAdapter.provider;
             }
-            console.warn(`LLM extraction (${llmAdapter.provider}) failed (${fallbackReason}), checking fallback:`, err);
+            const safeMsg = err instanceof Error ? err.message : "Unknown provider error";
+            console.warn(`LLM extraction (${llmAdapter.provider}) failed (${fallbackReason}): ${safeMsg}`);
 
             // Image-only requests cannot be processed by the text-only local rule engine
             if (hasImage && !hasValidNotes) {
@@ -670,6 +377,22 @@ OUTPUT FORMAT: Respond ONLY with a valid JSON object matching this schema with N
           source = "parser";
         }
 
+        // Deterministic post-processing guard, timezone offset check, weekday alignment, dueAt fallback & completeness safeguard
+        if (source === "llm") {
+          extractionResult = normalizeTimezoneOffsetGuard(extractionResult, notes, timezone);
+          extractionResult = alignExtractionWeekdays(extractionResult, notes, anchorDate, timezone);
+          extractionResult = applyDueAtFallback(extractionResult, notes, anchorDate, timezone);
+        }
+        extractionResult = sanitizeExtractionResult(extractionResult);
+        if (source === "llm") {
+          extractionResult = applyCompletenessSafeguard(
+            extractionResult,
+            notes,
+            anchorDate,
+            timezone
+          );
+        }
+
         // Validate final result schema
         const finalValidation = ExtractionResponseSchema.safeParse(extractionResult);
         if (!finalValidation.success) {
@@ -704,11 +427,19 @@ OUTPUT FORMAT: Respond ONLY with a valid JSON object matching this schema with N
       const file = Bun.file(filePath);
 
       if (await file.exists()) {
-        return new Response(file);
+        const isUnstableEntry = safePath === "index.html" || safePath === "sw.js";
+        return new Response(
+          file,
+          isUnstableEntry
+            ? { headers: { "Cache-Control": "no-cache, no-store, must-revalidate" } }
+            : undefined
+        );
       }
 
       // SPA fallback to index.html
-      return new Response(Bun.file(join(DIST_DIR, "index.html")));
+      return new Response(Bun.file(join(DIST_DIR, "index.html")), {
+        headers: { "Cache-Control": "no-cache, no-store, must-revalidate" }
+      });
     }
 
     return new Response("Not Found", { status: 404, headers: corsHeaders });

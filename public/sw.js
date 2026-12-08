@@ -1,5 +1,5 @@
-const CACHE_NAME = "chaos-to-calendar-static-v1";
-const PRECACHE_URLS = ["/", "/manifest.webmanifest", "/icon.svg"];
+const CACHE_NAME = "__SW_CACHE_VERSION__";
+const PRECACHE_URLS = ["/manifest.webmanifest", "/icon.svg"];
 
 self.addEventListener("install", event => {
   event.waitUntil(
@@ -27,7 +27,7 @@ self.addEventListener("fetch", event => {
 
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
-  if (url.pathname.startsWith("/api/")) return;
+  if (url.pathname.startsWith("/api/") || url.pathname === "/sw.js") return;
 
   const isHtmlNavigation =
     request.mode === "navigate" ||

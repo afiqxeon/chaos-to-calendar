@@ -1,5 +1,5 @@
 import { describe, it, expect } from "bun:test";
-import { parseExistingIcs, detectConflicts, detectAllConflicts, findNextFreeSlot, normalizeEventTitle } from "../src/utils/conflict";
+import { parseExistingIcs, detectConflicts, detectAllConflicts, findNextFreeSlot, findTimeboxSlot, normalizeEventTitle } from "../src/utils/conflict";
 import { CalendarEvent } from "../src/types";
 
 const SAMPLE_ICS = [
@@ -298,5 +298,25 @@ describe("Client-Side Schedule Conflict Engine Verification", () => {
     expect(result.conflicts["evt-real-conflict"][0].summary).toBe("Executive Townhall");
     expect(result.conflicts["evt-real-conflict"][0].source).toBe("external");
     expect(result.totalConflicts).toBe(1);
+  });
+
+  it("finds a 30-minute timebox focus slot during working hours skipping busy intervals", () => {
+    // Anchor at Monday 2026-12-07 09:15 local -> next top of hour is 10:00
+    const anchor = new Date(2026, 11, 7, 9, 15, 0, 0);
+    const busyStart = new Date(2026, 11, 7, 10, 0, 0, 0);
+    const busyEnd = new Date(2026, 11, 7, 11, 0, 0, 0);
+
+    const slot = findTimeboxSlot(
+      [{ summary: "Morning Block", start: busyStart, end: busyEnd, source: "external" }],
+      anchor,
+      30
+    );
+
+    expect(slot).not.toBeNull();
+    const slotStart = new Date(slot!.startIso);
+    const slotEnd = new Date(slot!.endIso);
+    expect(slotStart.getHours()).toBe(11);
+    expect(slotStart.getMinutes()).toBe(0);
+    expect(slotEnd.getTime() - slotStart.getTime()).toBe(30 * 60 * 1000);
   });
 });

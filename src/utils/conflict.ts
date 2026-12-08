@@ -388,3 +388,56 @@ export function findNextFreeSlot(
 
   return null;
 }
+
+/**
+ * Finds the nearest conflict-free focus slot (default 30m) within working hours (08:00 - 18:00, Mon-Fri)
+ * starting from the next top of the hour. When dueAt is provided, prioritizes slots finishing before dueAt
+ * and falls back to the nearest next free slot if none fits before the deadline.
+ */
+export function findTimeboxSlot(
+  competingEvents: ParsedEvent[],
+  now = new Date(),
+  durationMinutes = 30,
+  dueAt?: string
+): { startIso: string; endIso: string } | null {
+  const cursor = new Date(now.getTime());
+  cursor.setMinutes(0, 0, 0);
+  cursor.setHours(cursor.getHours() + 1);
+
+  // If outside working hours or on weekend, advance to 08:00 of the next workday
+  while (
+    cursor.getDay() === 0 ||
+    cursor.getDay() === 6 ||
+    cursor.getHours() < 8 ||
+    cursor.getHours() >= 18
+  ) {
+    if (cursor.getHours() >= 18 || cursor.getDay() === 0 || cursor.getDay() === 6) {
+      cursor.setDate(cursor.getDate() + 1);
+      cursor.setHours(8, 0, 0, 0);
+    } else if (cursor.getHours() < 8) {
+      cursor.setHours(8, 0, 0, 0);
+    }
+  }
+
+  const syntheticEvent: CalendarEvent = {
+    id: "timebox-probe",
+    title: "Timebox Probe",
+    startIso: cursor.toISOString(),
+    endIso: new Date(cursor.getTime() + durationMinutes * 60 * 1000).toISOString(),
+    isAllDay: false,
+    durationMinutes,
+    type: "event"
+  };
+
+  const slot = findNextFreeSlot(syntheticEvent, competingEvents);
+  if (!slot) return null;
+
+  if (dueAt) {
+    const dueMs = Date.parse(dueAt);
+    if (!isNaN(dueMs) && new Date(slot.endIso).getTime() <= dueMs) {
+      return slot;
+    }
+  }
+
+  return slot;
+}

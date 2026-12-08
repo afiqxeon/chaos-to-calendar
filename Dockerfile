@@ -29,6 +29,7 @@ COPY --from=builder /app/dist ./dist
 COPY server.ts ./
 COPY src/types.ts ./src/types.ts
 COPY src/server ./src/server
+COPY src/utils ./src/utils
 
 USER bun
 EXPOSE 3001

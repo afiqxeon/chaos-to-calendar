@@ -13,7 +13,8 @@ import { clearHistory, deleteHistoryEntry, HistoryEntry, loadHistory, saveHistor
 import { SAMPLE_PRESETS } from "./utils/samples";
 import { ActionTask, CalendarEvent, ExportAction } from "./types";
 import { scrubPii, restorePii } from "./utils/privacy";
-import { ParsedEvent, parseExistingIcs, detectAllConflicts, findNextFreeSlot } from "./utils/conflict";
+import { ParsedEvent, parseExistingIcs, detectAllConflicts, findNextFreeSlot, findTimeboxSlot } from "./utils/conflict";
+import { formatDueAtBadge } from "./utils/extraction";
 import { AlertCircle, AlertTriangle, CheckCircle2, RefreshCw, Sparkles } from "lucide-react";
 
 type FallbackReason = "OVERLOADED" | "RATE_LIMIT" | "TIMEOUT" | "AUTH_ERROR" | "ERROR";
@@ -268,19 +269,106 @@ export const App: React.FC = () => {
     clearProcessingResults();
   };
 
+  const syncResultToHistory = (nextTasks: ActionTask[], nextEvents: CalendarEvent[]) => {
+    if (activeHistoryId) {
+      setHistoryEntries(
+        updateHistoryEntry(activeHistoryId, {
+          result: { tasks: nextTasks, events: nextEvents }
+        })
+      );
+    }
+  };
+
   const handleToggleTask = (id: string) => {
-    setTasks(prev =>
-      prev.map(task => (task.id === id ? { ...task, completed: !task.completed } : task))
+    const nextTasks = tasks.map(task =>
+      task.id === id ? { ...task, completed: !task.completed } : task
     );
+    setTasks(nextTasks);
+    syncResultToHistory(nextTasks, events);
   };
 
   const handleUpdateTask = (
     id: string,
-    updates: Partial<Pick<ActionTask, "title" | "priority">>
+    updates: Partial<Pick<ActionTask, "title" | "priority" | "reasoning">>
   ) => {
-    setTasks(prev =>
-      prev.map(task => (task.id === id ? { ...task, ...updates } : task))
+    const nextTasks = tasks.map(task => (task.id === id ? { ...task, ...updates } : task));
+    setTasks(nextTasks);
+    syncResultToHistory(nextTasks, events);
+  };
+
+  const handleDeleteTask = (id: string) => {
+    const nextTasks = tasks.filter(task => task.id !== id);
+    setTasks(nextTasks);
+    syncResultToHistory(nextTasks, events);
+  };
+
+  const handleAddTask = (title: string, reasoning?: string) => {
+    const newTask: ActionTask = {
+      id: `task-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      title,
+      priority: "Medium",
+      ...(reasoning ? { reasoning } : {})
+    };
+    const nextTasks = [...tasks, newTask];
+    setTasks(nextTasks);
+    syncResultToHistory(nextTasks, events);
+  };
+
+  const handleTimeboxTask = (taskId: string) => {
+    const task = tasks.find(t => t.id === taskId);
+    if (!task) return;
+
+    if (task.scheduledEventId && events.some(e => e.id === task.scheduledEventId)) {
+      return;
+    }
+
+    const currentAsParsed: ParsedEvent[] = events
+      .map(evt => ({
+        summary: evt.title,
+        start: new Date(evt.startIso),
+        end: new Date(evt.endIso),
+        source: "internal" as const
+      }))
+      .filter(evt => !isNaN(evt.start.getTime()) && !isNaN(evt.end.getTime()));
+
+    const historyAsParsed: ParsedEvent[] = historyEntries
+      .filter(h => !activeHistoryId || h.id !== activeHistoryId)
+      .flatMap(h =>
+        h.result.events.map(evt => ({
+          summary: evt.title,
+          start: new Date(evt.startIso),
+          end: new Date(evt.endIso),
+          source: "history" as const
+        }))
+      )
+      .filter(evt => !isNaN(evt.start.getTime()) && !isNaN(evt.end.getTime()));
+
+    const competing = [...currentAsParsed, ...historyAsParsed, ...existingEvents];
+    const slot = findTimeboxSlot(competing, new Date(), 30, task.dueAt);
+    if (!slot) return;
+
+    const dueLabel = formatDueAtBadge(task.dueAt);
+    const newEvent: CalendarEvent = {
+      id: `focus-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      title: `[Focus] ${task.title}`,
+      startIso: slot.startIso,
+      endIso: slot.endIso,
+      isAllDay: false,
+      durationMinutes: 30,
+      description: dueLabel
+        ? `Focus block · Due ${dueLabel}${task.reasoning ? `\n${task.reasoning}` : ""}`
+        : task.reasoning || `Focus block for: ${task.title}`,
+      type: "event"
+    };
+
+    const nextEvents = [...events, newEvent];
+    const nextTasks = tasks.map(t =>
+      t.id === taskId ? { ...t, scheduledEventId: newEvent.id } : t
     );
+
+    setEvents(nextEvents);
+    setTasks(nextTasks);
+    syncResultToHistory(nextTasks, nextEvents);
   };
 
   const handleUpdateEvent = (
@@ -774,8 +862,12 @@ export const App: React.FC = () => {
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 min-h-[380px]">
               <ActionItemsList
                 tasks={tasks}
+                scheduledEventIds={new Set(events.map(e => e.id))}
                 onToggleTask={handleToggleTask}
                 onUpdateTask={handleUpdateTask}
+                onDeleteTask={handleDeleteTask}
+                onAddTask={handleAddTask}
+                onTimeboxTask={handleTimeboxTask}
               />
               <CalendarEventsList
                 events={events}
